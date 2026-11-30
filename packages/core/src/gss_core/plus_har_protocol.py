@@ -442,6 +442,87 @@ class PlusHarProtocol:
             self._stripe = self._browser_session(self.device.stripe_headers())
         return self._stripe
 
+    def _reset_stripe_session(self) -> None:
+        """Drop a broken Stripe TCP/TLS tunnel; keep identical proxy/IP/fingerprint."""
+        if isinstance(self._stripe, _RecordingSession):
+            self._safe_close(self._stripe)
+            self._stripe = None
+
+    @staticmethod
+    def _is_retryable_transport_error(exc: Exception) -> bool:
+        """Return True only for pre-confirm proxy/TLS/socket transport drops."""
+        if isinstance(exc, DomainError):
+            return False
+        if type(exc).__name__ in {
+            "ProxyError",
+            "SSLError",
+            "ConnectionError",
+            "ConnectTimeout",
+            "ReadTimeout",
+            "Timeout",
+            "TimeoutError",
+            "RemoteProtocolError",
+            "ChunkedEncodingError",
+            "CurlError",
+            "RequestsError",
+        }:
+            return True
+        text = str(exc or "").lower()
+        if any(tok in text for tok in ("400", "401", "402", "403", "429", "unauthorized", "forbidden")):
+            return False
+        return any(
+            tok in text
+            for tok in (
+                "proxyerror",
+                "proxy connect",
+                "tunnel connection failed",
+                "connect tunnel failed",
+                "connection reset",
+                "econnreset",
+                "econnrefused",
+                "etimedout",
+                "timed out",
+                "timeout",
+                "ssl_connect",
+                "ssl_error_syscall",
+                "unexpected eof",
+                "broken pipe",
+                "connection closed abruptly",
+                "curl: (7)",
+                "curl: (28)",
+                "curl: (35)",
+                "curl: (52)",
+                "curl: (56)",
+            )
+        )
+
+    def _run_pre_confirm_call(self, label: str, session_kind: str, fn: Callable[[], Any]) -> Any:
+        """Retry a pre-confirm read-only/idempotent HTTP call ONCE on transient proxy drops.
+
+        Never retries after ``confirmation_started`` is True, never rotates proxy SID/IP,
+        and always re-checks credentials before reconnecting.
+        """
+        for attempt in range(2):
+            try:
+                return fn()
+            except Exception as exc:  # noqa: BLE001
+                if (
+                    attempt > 0
+                    or self.confirmation_started
+                    or not self._is_retryable_transport_error(exc)
+                ):
+                    raise
+                self._require_credentials()
+                logger.warning(
+                    "plus_har_pre_confirm_retry step=%s session=%s type=%s",
+                    label, session_kind, type(exc).__name__,
+                )
+                if session_kind == "stripe":
+                    self._reset_stripe_session()
+                elif session_kind == "web" and isinstance(self._web, _RecordingSession):
+                    self._reset_web_session()
+        raise RuntimeError("unreachable")  # pragma: no cover
+
     def _m_session(self) -> Any:
         if self._m is None:
             self._m = self._browser_session(self.device.fingerprint_headers())
@@ -916,7 +997,11 @@ class PlusHarProtocol:
             self._sync_save_choice(payload)
             return payload
         route = f"/backend-api/payments/checkout/{self.processor}/{self.checkout_id}"
-        response = self._app("GET", route, params={"supports_business_seat_offer": "true"})
+        response = self._run_pre_confirm_call(
+            "read_checkout",
+            "web",
+            lambda: self._app("GET", route, params={"supports_business_seat_offer": "true"}),
+        )
         status = int(getattr(response, "status_code", 0) or 0)
         payload = _json(response)
         if status == 401:
@@ -1022,11 +1107,17 @@ class PlusHarProtocol:
 
     def _elements_session(self) -> None:
         logger.info("plus_har_elements amount=%s %s", self.amount_minor, self.currency)
-        session = self._stripe_session()
-        with _without_session_headers(session, {"content-type"}):
-            response = session.get(f"{STRIPE_BASE}/v1/elements/sessions",
-                                   params=self._elements_params(),
-                                   timeout=self.timeout)
+
+        def _fetch_elements() -> Any:
+            session = self._stripe_session()
+            with _without_session_headers(session, {"content-type"}):
+                return session.get(
+                    f"{STRIPE_BASE}/v1/elements/sessions",
+                    params=self._elements_params(),
+                    timeout=self.timeout,
+                )
+
+        response = self._run_pre_confirm_call("elements_session", "stripe", _fetch_elements)
         payload: Dict[str, Any] = {}
         if getattr(response, "content", b""):
             try:
@@ -1128,7 +1219,11 @@ class PlusHarProtocol:
             "checkout_email": self.email,
             "tax_id": None,
         }
-        response = self._app("POST", "/backend-api/payments/checkout/taxes", json_body=body)
+        response = self._run_pre_confirm_call(
+            "taxes",
+            "web",
+            lambda: self._app("POST", "/backend-api/payments/checkout/taxes", json_body=body),
+        )
         payload = _json(response)
         if int(getattr(response, "status_code", 0) or 0) >= 400:
             raise DomainError(ErrorCode.CHECKOUT_UPSTREAM_ERROR, "读取账单税费失败")
@@ -1317,8 +1412,16 @@ class PlusHarProtocol:
             form["payment_method_data[radar_options][hcaptcha_token]"] = radar
             if self.telemetry is not None:
                 self.telemetry.ctx.hcaptcha_token = radar
-        response = self._stripe_session().post(f"{STRIPE_BASE}/v1/confirmation_tokens",
-                                               content=urlencode(form), timeout=self.timeout)
+        encoded_form = urlencode(form)
+        response = self._run_pre_confirm_call(
+            "confirmation_token",
+            "stripe",
+            lambda: self._stripe_session().post(
+                f"{STRIPE_BASE}/v1/confirmation_tokens",
+                content=encoded_form,
+                timeout=self.timeout,
+            ),
+        )
         payload: Dict[str, Any] = {}
         if getattr(response, "content", b""):
             try:

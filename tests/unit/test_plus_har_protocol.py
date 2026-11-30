@@ -627,6 +627,87 @@ def test_sentinel_default_timeout_is_35s(monkeypatch):
     assert captured["timeout_s"] == 50.0
 
 
+def test_elements_session_retries_once_on_proxy_error_and_resets_stripe_tunnel():
+    from gss_core.plus_har_protocol import _RecordingSession
+
+    class ProxyError(Exception):
+        pass
+
+    created: list[str] = []
+    closed: list[str] = []
+
+    class FakeInner:
+        def __init__(self, idx: int) -> None:
+            self.idx = idx
+            self.headers = {}
+
+        def get(self, url, **kwargs):
+            if self.idx == 1:
+                raise ProxyError("CONNECT tunnel failed")
+            return FakeResponse({"session_id": "elements_session_retry_ok", "customer": "cus_retry123"})
+
+        def close(self) -> None:
+            closed.append(f"inner-{self.idx}")
+
+    engine = PlusHarProtocol(session="", checkout_id=CHECKOUT_ID)
+    engine.credentials_current = lambda: True
+    engine.amount_minor = 98214
+    engine.currency = "PHP"
+    engine.publishable_key = "pk_live_test"
+
+    def _make_browser_session(_headers):
+        idx = len(created) + 1
+        created.append(f"inner-{idx}")
+        return _RecordingSession(FakeInner(idx), engine._sink, "stripe")
+
+    engine._browser_session = _make_browser_session  # type: ignore[method-assign]
+    engine._elements_session()
+
+    assert created == ["inner-1", "inner-2"]
+    assert closed == ["inner-1"]
+    assert engine.elements_session_id == "elements_session_retry_ok"
+    assert engine.customer_id == "cus_retry123"
+
+
+def test_pre_confirm_retry_strictly_respects_fence_and_single_retry_cap():
+    class ProxyError(Exception):
+        pass
+
+    engine = PlusHarProtocol(session="", checkout_id=CHECKOUT_ID)
+    engine.credentials_current = lambda: True
+
+    # 1) Persistent ProxyError retries at most once (2 total attempts)
+    attempts = 0
+
+    def _always_proxy():
+        nonlocal attempts
+        attempts += 1
+        raise ProxyError("tunnel dropped")
+
+    with pytest.raises(ProxyError):
+        engine._run_pre_confirm_call("elements_session", "stripe", _always_proxy)
+    assert attempts == 2
+
+    # 2) Non-transport error never retries (1 attempt)
+    attempts = 0
+
+    def _logic_error():
+        nonlocal attempts
+        attempts += 1
+        raise ValueError("bad payload")
+
+    with pytest.raises(ValueError):
+        engine._run_pre_confirm_call("elements_session", "stripe", _logic_error)
+    assert attempts == 1
+
+    # 3) After confirmation_started=True, NEVER retries even on ProxyError (1 attempt)
+    engine.confirmation_started = True
+    attempts = 0
+    with pytest.raises(ProxyError):
+        engine._run_pre_confirm_call("read_checkout", "web", _always_proxy)
+    assert attempts == 1
+
+
 def test_subscription_limit_confirm_is_terminal_rejection():
     from gss_contracts.errors import DomainError, ErrorCode
     engine = PlusHarProtocol(session="", checkout_id=CHECKOUT_ID)
