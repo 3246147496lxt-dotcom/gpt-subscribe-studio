@@ -1603,7 +1603,14 @@ class PlusHarProtocol:
             )
             raw_msg = payload.get("message") or payload.get("detail") or f"confirm HTTP {status}"
             message = redact_sensitive(str(raw_msg))[:200]
-            exc = DomainError(ErrorCode.CHECKOUT_UPSTREAM_ERROR, message)
+            if status == 409 and "already in progress" in str(raw_msg).lower():
+                exc = DomainError(
+                    ErrorCode.CHECKOUT_UPSTREAM_ERROR,
+                    "该账号上一笔订阅支付仍在 OpenAI 进行中，本次未扣款；请等待 15–30 分钟后重试",
+                    detail={"code": "purchase_already_in_progress", "http_status": 409},
+                )
+            else:
+                exc = DomainError(ErrorCode.CHECKOUT_UPSTREAM_ERROR, message)
             exc._http_trace = self.last_http_trace
             raise exc
         self.confirmed = payload
@@ -2359,6 +2366,15 @@ def run_har_context(
             out_state = "rejected"
         elif code == str(ErrorCode.PAYMENT_DECLINED):
             out_state = "card_declined"
+        elif (
+            detail_code == "purchase_already_in_progress"
+            and not engine.intent_id
+            and not engine.confirmed
+            and not context.get("intent_id")
+        ):
+            engine.confirmation_started = False
+            context["app_confirmation_started"] = False
+            out_state = "failed"
         elif code == str(ErrorCode.SENTINEL_CHALLENGE_FAILED) or (
             pre_confirm and detail_code in {"telemetry_unavailable", "proxy_tunnel_failed", "proxy_sid_unavailable"}
         ):

@@ -1136,3 +1136,51 @@ def test_refresh_session_sends_failed_iat_and_replaces_chunked_session_cookie():
     assert "A" * 50 not in cookie_header
     assert "__Secure-next-auth.session-token.0=" + ("B" * 3933) in cookie_header
     assert "__Secure-next-auth.session-token.1=" + ("B" * (4400 - 3933)) in cookie_header
+
+
+def test_app_confirm_409_already_in_progress_returns_failed_without_unknown_lock(monkeypatch):
+    from gss_core.chatgpt import ChatGPTClient
+    from gss_core.plus_har_protocol import PlusHarProtocol, run_har_context
+
+    class _Resp409:
+        status_code = 409
+        content = b'{"detail":"This subscription purchase is already in progress."}'
+        text = '{"detail":"This subscription purchase is already in progress."}'
+
+        def json(self):
+            return {"detail": "This subscription purchase is already in progress."}
+
+    def fake_pay(self):
+        self.stage = "payment"
+        self.confirmation_started = True
+        if callable(self.on_confirmation_start):
+            self.on_confirmation_start()
+        self.checkout_id = "oaics_test_409"
+        self.ctoken = "ctoken_test_409"
+        self._app = lambda *args, **kwargs: _Resp409()
+        self._reset_web_session = lambda: None
+        return self._app_confirm()
+
+    monkeypatch.setattr(PlusHarProtocol, "pay", fake_pay)
+    client = ChatGPTClient(access_token="tok_test", session_token="st_test", account_id="acct-1")
+    context = {}
+    outcome = run_har_context(
+        client,
+        context,
+        {
+            "account_id": "acct-1",
+            "checkout_url": "https://chatgpt.com/checkout/openai_llc/oaics_test_409",
+            "checkout_id": "oaics_test_409",
+            "publishable_key": "pk_live_test",
+            "plan": "plus",
+            "currency": "PHP",
+            "country": "US",
+        },
+        card={"number": "4242424242424242", "exp_month": "12", "exp_year": "2030", "cvc": "123"},
+        billing={"name": "Alex Miller", "country": "US", "postal_code": "97205"},
+    )
+    assert outcome["state"] == "failed"
+    assert outcome["code"] == "purchase_already_in_progress"
+    assert "未扣款" in outcome["message"]
+    assert context.get("app_confirmation_started") is False
+
