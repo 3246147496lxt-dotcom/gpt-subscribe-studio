@@ -1602,12 +1602,19 @@ class PlusHarProtocol:
                 response_text=getattr(response, "text", ""),
             )
             raw_msg = payload.get("message") or payload.get("detail") or f"confirm HTTP {status}"
+            raw_lower = str(raw_msg).lower()
             message = redact_sensitive(str(raw_msg))[:200]
-            if status == 409 and "already in progress" in str(raw_msg).lower():
+            if status == 409 and "already in progress" in raw_lower:
                 exc = DomainError(
                     ErrorCode.CHECKOUT_UPSTREAM_ERROR,
                     "该账号上一笔订阅支付仍在 OpenAI 进行中，本次未扣款；请等待 15–30 分钟后重试",
                     detail={"code": "purchase_already_in_progress", "http_status": 409},
+                )
+            elif status == 403 and "not available in your region" in raw_lower:
+                exc = DomainError(
+                    ErrorCode.CHECKOUT_UPSTREAM_ERROR,
+                    "OpenAI 拒绝了该账号在当前地区的结账请求（Checkout is not available in your region），本次未扣款；建议切换与账号一致的出口地区或更换账号",
+                    detail={"code": "checkout_region_unavailable", "http_status": 403},
                 )
             else:
                 exc = DomainError(ErrorCode.CHECKOUT_UPSTREAM_ERROR, message)
@@ -2367,7 +2374,7 @@ def run_har_context(
         elif code == str(ErrorCode.PAYMENT_DECLINED):
             out_state = "card_declined"
         elif (
-            detail_code == "purchase_already_in_progress"
+            detail_code in {"purchase_already_in_progress", "checkout_region_unavailable"}
             and not engine.intent_id
             and not engine.confirmed
             and not context.get("intent_id")

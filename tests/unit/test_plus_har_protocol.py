@@ -1184,3 +1184,50 @@ def test_app_confirm_409_already_in_progress_returns_failed_without_unknown_lock
     assert "未扣款" in outcome["message"]
     assert context.get("app_confirmation_started") is False
 
+
+def test_app_confirm_403_region_unavailable_returns_failed_without_unknown_lock(monkeypatch):
+    from gss_core.chatgpt import ChatGPTClient
+    from gss_core.plus_har_protocol import PlusHarProtocol, run_har_context
+
+    class _Resp403:
+        status_code = 403
+        content = b'{"detail":"Checkout is not available in your region."}'
+        text = '{"detail":"Checkout is not available in your region."}'
+
+        def json(self):
+            return {"detail": "Checkout is not available in your region."}
+
+    def fake_pay(self):
+        self.stage = "payment"
+        self.confirmation_started = True
+        if callable(self.on_confirmation_start):
+            self.on_confirmation_start()
+        self.checkout_id = "oaics_test_403"
+        self.ctoken = "ctoken_test_403"
+        self._app = lambda *args, **kwargs: _Resp403()
+        self._reset_web_session = lambda: None
+        return self._app_confirm()
+
+    monkeypatch.setattr(PlusHarProtocol, "pay", fake_pay)
+    client = ChatGPTClient(access_token="tok_test", session_token="st_test", account_id="acct-1")
+    context = {}
+    outcome = run_har_context(
+        client,
+        context,
+        {
+            "account_id": "acct-1",
+            "checkout_url": "https://chatgpt.com/checkout/openai_llc/oaics_test_403",
+            "checkout_id": "oaics_test_403",
+            "publishable_key": "pk_live_test",
+            "plan": "plus",
+            "currency": "PHP",
+            "country": "US",
+        },
+        card={"number": "4242424242424242", "exp_month": "12", "exp_year": "2030", "cvc": "123"},
+        billing={"name": "Alex Miller", "country": "US", "postal_code": "97205"},
+    )
+    assert outcome["state"] == "failed"
+    assert outcome["code"] == "checkout_region_unavailable"
+    assert "未扣款" in outcome["message"]
+    assert context.get("app_confirmation_started") is False
+
