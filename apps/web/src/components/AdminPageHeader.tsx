@@ -12,8 +12,8 @@ export function AdminPageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="ops-hero">
-      <div style={{ minWidth: 0 }}>
+    <header className="ops-hero">
+      <div className="ops-hero-main">
         <div className="ops-hero-title-row">
           <h2 className="ops-hero-title">{title}</h2>
           {badge}
@@ -21,6 +21,6 @@ export function AdminPageHeader({
         {subtitle && <div className="ops-hero-sub">{subtitle}</div>}
       </div>
       {actions && <div className="ops-toolbar">{actions}</div>}
-    </div>
+    </header>
   );
 }

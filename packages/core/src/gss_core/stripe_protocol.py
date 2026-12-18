@@ -165,6 +165,11 @@ class PaymentOutcome:
 class StripeProtocol:
     """纯 HTTP 的 Stripe Checkout 支付客户端。"""
 
+    confirmation_started: bool = False
+    stage: str = "checkout"
+    intent_id: str = ""
+    confirmed: dict[str, Any] | None = None
+
     def __init__(
         self,
         proxy: str | None = None,
@@ -217,6 +222,10 @@ class StripeProtocol:
         # 由浏览器 Stripe 输入框产出的 pm_：给定时跳过服务端 tokenize。
         # 卡数据经过 Stripe iframe（真实用户路径），hCaptcha/Radar 判定更宽松。
         self.external_pm = ""
+        self.confirmation_started = False
+        self.stage = "checkout"
+        self.intent_id = ""
+        self.confirmed = None
 
         # 步骤开关。默认全关 = 与 scripts/run_cards.py 完全一致的精简链路：
         #   init → payment_methods → confirm
@@ -765,6 +774,8 @@ class StripeProtocol:
             data["passive_captcha_token"] = captcha["token"]
             # 真实浏览器总是发送 ekey，即便为空串
             data["passive_captcha_ekey"] = captcha.get("ekey", "")
+        self.stage = "payment"
+        self.confirmation_started = True
         r = self._post(
             f"{STRIPE_API}/v1/payment_pages/{cs_id}/confirm", _form(data),
             {**self.headers, "Origin": "https://pay.openai.com",
@@ -772,9 +783,16 @@ class StripeProtocol:
         )
         log(f"   → {r.status_code} ({len(r.text)} chars)")
         try:
-            return {"status": r.status_code, "body": r.json()}
+            body = r.json()
         except Exception:
-            return {"status": r.status_code, "body": {"raw": r.text[:800]}}
+            body = {"raw": r.text[:800]}
+        if isinstance(body, dict):
+            self.confirmed = body
+            pi = body.get("payment_intent")
+            pi_id = pi.get("id") if isinstance(pi, dict) else (pi if isinstance(pi, str) else "")
+            if isinstance(pi_id, str) and pi_id.startswith("pi_"):
+                self.intent_id = pi_id
+        return {"status": r.status_code, "body": body}
 
     # ── ⑦c verify_challenge ────────────────────────────────
     def _solve_challenge(self, site_key: str, rqdata: str) -> dict[str, Any] | None:

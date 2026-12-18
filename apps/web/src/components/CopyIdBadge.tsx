@@ -1,4 +1,4 @@
-import { ActionIcon, Code, CopyButton, Group, Tooltip } from "@mantine/core";
+import { CopyButton, Tooltip } from "@mantine/core";
 import { IconCheck, IconCopy } from "@tabler/icons-react";
 
 export function CopyIdBadge({
@@ -13,25 +13,24 @@ export function CopyIdBadge({
   return (
     <CopyButton value={value} timeout={1500}>
       {({ copied, copy }) => (
-        <Group gap={4} wrap="nowrap" display="inline-flex" align="center">
-          <Tooltip label={value} openDelay={300}>
-            <Code>{shown}</Code>
-          </Tooltip>
-          <Tooltip label={copied ? "已复制" : "复制完整编号"} withArrow>
-            <ActionIcon
-              size="xs"
-              variant="subtle"
-              color={copied ? "teal" : "gray"}
-              onClick={(e) => {
-                e.stopPropagation();
-                copy();
-              }}
-              aria-label={`复制 ${value}`}
-            >
-              {copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
-            </ActionIcon>
-          </Tooltip>
-        </Group>
+        <Tooltip label={copied ? "已复制" : `点击复制 ${value}`} openDelay={copied ? 0 : 280}>
+          <button
+            type="button"
+            className={`copy-id-btn${copied ? " copy-id-btn--copied" : ""}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              copy();
+            }}
+            aria-label={`复制 ${value}`}
+          >
+            <span className="copy-id-text">{shown}</span>
+            {copied ? (
+              <IconCheck size={12} stroke={2.4} className="copy-id-icon" aria-hidden="true" />
+            ) : (
+              <IconCopy size={12} stroke={1.8} className="copy-id-icon" aria-hidden="true" />
+            )}
+          </button>
+        </Tooltip>
       )}
     </CopyButton>
   );

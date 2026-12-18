@@ -448,3 +448,161 @@ def test_test_access_middleware_allows_v1_bearer_and_blocks_admin_and_vault(
             assert no_key.json()["detail"]["code"] == "invalid_api_key"
     finally:
         db.close()
+
+
+def test_developer_api_recharge_metadata_and_account_subscription(
+    env_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _db, _db_path, _tmp = env_app
+    key_resp = client.post(
+        "/api/developer/keys",
+        json={"name": "MetadataPartner", "rate_limit_rpm": 60, "allowed_plans": ["plus", "pro_lite", "pro"]},
+    )
+    assert key_resp.status_code == 201
+    api_key = key_resp.json()["api_key"]
+    headers = {"Authorization": f"Bearer {api_key}"}
+
+    session_str = _session_json("meta-buyer@example.test", "acct-meta-1")
+    submit = client.post(
+        "/api/v1/recharges",
+        headers={**headers, "Idempotency-Key": "meta-idem-1"},
+        json={
+            "plan": "pro_lite",
+            "external_order_id": "RC-META-01",
+            "auto_cancel_renew": True,
+            "session": session_str,
+            "card": {"number": _TEST_PAN, "exp_month": "11", "exp_year": "2029", "cvc": _TEST_CVC},
+        },
+    )
+    assert submit.status_code == 202
+    job_id = submit.json()["job_id"]
+    settled = _wait_for_job_order(client, job_id, headers)
+    assert settled["status"] == "succeeded", f"{settled.get('failure_code')}: {settled.get('message')}"
+    assert isinstance(settled["created_at"], str) and settled["created_at"]
+    assert isinstance(settled["finished_at"], str) and settled["finished_at"]
+    assert isinstance(settled["attempts"], int) and settled["attempts"] >= 1
+
+    async def _fake_basic_free(_session: str, _token: str, *, account_id: str, country: str):
+        return {
+            "accounts": {"accounts": {account_id: {"entitlement": {"subscription_plan": "chatgptfreeplan", "has_active_subscription": False}}}},
+            "subscriptions": {"plan_type": "free", "is_active": False},
+        }
+
+    monkeypatch.setattr(open_api, "fetch_basic_snapshot", _fake_basic_free)
+    free_resp = client.post(
+        "/api/v1/account/subscription",
+        headers=headers,
+        json={"session": session_str, "include_invoices": False},
+    )
+    assert free_resp.status_code == 200
+    free_data = free_resp.json()
+    assert free_data["isFree"] is True
+    assert free_data["planCode"] == "free"
+    assert free_data["status"] == "未订阅"
+
+    async def _fake_basic_pro(_session: str, _token: str, *, account_id: str, country: str):
+        return {
+            "accounts": {"accounts": {account_id: {"entitlement": {"subscription_plan": "chatgptproliteplan", "has_active_subscription": True}}}},
+            "subscriptions": {"plan_type": "prolite", "is_active": True},
+        }
+
+    monkeypatch.setattr(open_api, "fetch_basic_snapshot", _fake_basic_pro)
+    pro_resp = client.post(
+        "/api/v1/account/subscription",
+        headers=headers,
+        json={"session": session_str, "include_invoices": False},
+    )
+    assert pro_resp.status_code == 200
+    pro_data = pro_resp.json()
+    assert pro_data["isFree"] is False
+    assert pro_data["planCode"] == "pro_lite"
+    assert pro_data["status"] == "使用中"
+
+    # Ping exposes fake_adapters and proxy_sid_pinned telemetry
+    ping = client.get("/api/v1/ping", headers=headers)
+    assert ping.status_code == 200
+    assert isinstance(ping.json()["fake_adapters"], bool)
+    assert isinstance(ping.json()["proxy_sid_pinned"], bool)
+
+    # Job-level cancel-auto-renew retries via encrypted vault and enforces tenant isolation
+    retry_renew = client.post(f"/api/v1/recharges/{job_id}/cancel-auto-renew", headers=headers)
+    assert retry_renew.status_code == 200
+    assert retry_renew.json()["canceled"] is True
+    assert retry_renew.json()["auto_renew_status"] == "canceled"
+
+    other_key = client.post(
+        "/api/developer/keys",
+        json={"name": "OtherTenant", "rate_limit_rpm": 30, "allowed_plans": ["plus"]},
+    ).json()["api_key"]
+    cross_tenant = client.post(
+        f"/api/v1/recharges/{job_id}/cancel-auto-renew",
+        headers={"Authorization": f"Bearer {other_key}"},
+    )
+    assert cross_tenant.status_code == 404
+
+
+def test_open_api_recharge_defaults_to_lowest_price_region_per_plan(env_app) -> None:
+    client, _db, _db_path, _tmp = env_app
+    key_resp = client.post(
+        "/api/developer/keys",
+        json={
+            "name": "LowPriceRoutingPartner",
+            "rate_limit_rpm": 60,
+            "allowed_plans": ["plus", "pro100", "pro200"],
+        },
+    )
+    assert key_resp.status_code == 201
+    headers = {"Authorization": f"Bearer {key_resp.json()['api_key']}"}
+
+    # Verify live /api/v1/plans matches expected default_region per plan.
+    plans_resp = client.get("/api/v1/plans", headers=headers)
+    assert plans_resp.status_code == 200
+    expected_region_by_plan = {
+        p["id"]: p["default_region"] for p in plans_resp.json()["plans"]
+    }
+    assert expected_region_by_plan["plus"] == "PH"
+    assert expected_region_by_plan["pro_lite"] == "CL"
+    assert expected_region_by_plan["pro"] == "PH"
+
+    # Submitting without exit_country auto-routes each plan to its lowest-price region
+    # (which drives the regional checkout currency: PH->PHP, CL->CLP, US->USD).
+    cases = [
+        ("plus", "PHP", "acct-low-plus"),
+        ("pro100", "CLP", "acct-low-pro100"),
+        ("pro200", "PHP", "acct-low-pro200"),
+    ]
+    for idx, (plan_input, expected_currency, acct) in enumerate(cases):
+        sub = client.post(
+            "/api/v1/recharges",
+            headers={**headers, "Idempotency-Key": f"low-region-{idx}"},
+            json={
+                "plan": plan_input,
+                "auto_cancel_renew": False,
+                "session": _session_json(f"{acct}@example.test", acct),
+                "card": {"number": _TEST_PAN, "exp_month": "11", "exp_year": "2029", "cvc": _TEST_CVC},
+            },
+        )
+        assert sub.status_code == 202
+        settled = _wait_for_job_order(client, sub.json()["job_id"], headers)
+        assert settled["status"] == "succeeded"
+        assert settled["currency"] == expected_currency
+        view = store.view(settled["order_id"])
+        assert view.currency == expected_currency
+
+    # Explicit exit_country still overrides the lowest-price default.
+    explicit = client.post(
+        "/api/v1/recharges",
+        headers={**headers, "Idempotency-Key": "low-region-explicit-us"},
+        json={
+            "plan": "plus",
+            "exit_country": "US",
+            "auto_cancel_renew": False,
+            "session": _session_json("explicit-us@example.test", "acct-explicit-us"),
+            "card": {"number": _TEST_PAN, "exp_month": "11", "exp_year": "2029", "cvc": _TEST_CVC},
+        },
+    )
+    assert explicit.status_code == 202
+    settled_us = _wait_for_job_order(client, explicit.json()["job_id"], headers)
+    assert settled_us["currency"] == "USD"
+    assert store.view(settled_us["order_id"]).currency == "USD"
+

@@ -299,6 +299,8 @@ class PlusHarProtocol:
         self.confirmation_started = False
         self.on_confirmation_start = lambda: None
         self.receipt_expected_minor: int | None = None
+        self.allow_lower_quote: bool = False
+        self.quote_reduced_from_minor: int | None = None
         self.receipt_evidence = None
         self.plus_entitlement_verified = False
         self.credentials_current = lambda: True
@@ -1605,12 +1607,16 @@ class PlusHarProtocol:
             raw_lower = str(raw_msg).lower()
             message = redact_sensitive(str(raw_msg))[:200]
             if status == 409 and "already in progress" in raw_lower:
+                if not self.intent_id and not self.confirmed:
+                    self.confirmation_started = False
                 exc = DomainError(
                     ErrorCode.CHECKOUT_UPSTREAM_ERROR,
                     "该账号上一笔订阅支付仍在 OpenAI 进行中，本次未扣款；请等待 15–30 分钟后重试",
                     detail={"code": "purchase_already_in_progress", "http_status": 409},
                 )
             elif status == 403 and "not available in your region" in raw_lower:
+                if not self.intent_id and not self.confirmed:
+                    self.confirmation_started = False
                 exc = DomainError(
                     ErrorCode.CHECKOUT_UPSTREAM_ERROR,
                     "OpenAI 拒绝了该账号在当前地区的结账请求（Checkout is not available in your region），本次未扣款；建议切换与账号一致的出口地区或更换账号",
@@ -2144,6 +2150,20 @@ class PlusHarProtocol:
         if self.receipt_expected_minor is not None:
             if self.amount_minor == self.receipt_expected_minor:
                 return None
+            if (
+                self.allow_lower_quote
+                and not self.read_only
+                and not self.confirmation_started
+                and 0 < self.amount_minor < self.receipt_expected_minor
+            ):
+                before = self.receipt_expected_minor
+                self.receipt_expected_minor = self.amount_minor
+                self.quote_reduced_from_minor = before
+                logger.info(
+                    "plus_har_quote_reduced before=%s after=%s currency=%s",
+                    before, self.amount_minor, self.currency,
+                )
+                return None
         elif not self.expected_amount_minor or self.amount_minor <= self.expected_amount_minor:
             return None
         self.stage = "checkout"
@@ -2151,8 +2171,13 @@ class PlusHarProtocol:
         out.state = "pending"
         out.message = "账单税费已更新，请确认当前应付金额后再提交付款"
         out.raw = self.raw
+        expected_logged = (
+            self.receipt_expected_minor
+            if self.receipt_expected_minor is not None
+            else self.expected_amount_minor
+        )
         logger.info("plus_har_quote_changed expected=%s actual=%s",
-                    self.expected_amount_minor, self.amount_minor)
+                    expected_logged, self.amount_minor)
         return out
 
     def _read_only_settle(self) -> PaymentOutcome:

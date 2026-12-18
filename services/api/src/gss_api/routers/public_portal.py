@@ -8,6 +8,7 @@ Strict privacy boundary:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import math
 import uuid
 from datetime import datetime, timezone
@@ -385,7 +386,11 @@ async def public_quick_pay(
         debug_checkout_only=False,
     )
     fingerprint = locks.account_fingerprint(payload.session)
-    job = start_quick_pay(quick_req, key, fingerprint)
+    scope_prefix = f"pub:u:{user['id']}" if user else f"pub:g:{(guest_hash or existing_guest_hash)[:32]}"
+    scoped_key = f"{scope_prefix}:{key}"
+    if len(scoped_key) > 255:
+        scoped_key = f"{scope_prefix}:sha256:{hashlib.sha256(scoped_key.encode('utf-8')).hexdigest()}"
+    job = start_quick_pay(quick_req, scoped_key, fingerprint)
     masked_email = _extract_masked_email(payload.session)
 
     db = get_db_optional()

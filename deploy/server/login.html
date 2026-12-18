@@ -1,64 +1,190 @@
 <!doctype html>
-<html lang="zh-CN" style="color-scheme: light">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#efe8dc">
-  <title>访问密码 · gpt-subscribe-studio</title>
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f7f8fa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0c1015" media="(prefers-color-scheme: dark)">
+  <title>登录 · 订阅后台</title>
   <style>
-    :root { --canvas:#efe8dc; --surface:#fffcf7; --ink:#1c1916; --muted:#6b645c;
-      --border:#d4ccc0; --error:#9f2d2d; --space:8px; --input-radius:6px;
-      --ease-out:cubic-bezier(.25,.46,.45,.94); }
-    * { box-sizing:border-box; }
-    body { margin:0; min-height:100dvh; display:grid; place-items:center;
-      padding:calc(var(--space) * 3); color:var(--ink); background:var(--canvas);
-      font:16px/1.6 ui-sans-serif,system-ui,sans-serif; }
-    main { position:relative; width:100%; max-width:400px; padding:calc(var(--space) * 4);
-      background:var(--surface); border:1px solid rgb(28 25 22 / .08); border-radius:14px;
-      box-shadow:0 1px 1px rgb(40 28 16 / .04), 0 12px 32px rgb(40 28 16 / .08); }
-    h1 { margin:0 0 var(--space); font-size:28px; line-height:1.2; letter-spacing:-.03em; }
-    p { margin:0; color:var(--muted); }
-    form { margin-top:calc(var(--space) * 4); }
-    label { display:block; margin-bottom:var(--space); font-weight:600; }
-    input { width:100%; min-height:48px; padding:12px 14px; font:inherit;
-      color:var(--ink); background:var(--surface); border:1px solid var(--border);
-      border-radius:var(--input-radius); }
-    input[aria-invalid="true"] { border-color:var(--error); }
+    :root {
+      --canvas: #f7f8fa;
+      --surface: #ffffff;
+      --ink: #111827;
+      --body: #374151;
+      --muted: #6b7280;
+      --line: #e5e7eb;
+      --line-strong: #d1d5db;
+      --brand: #2563eb;
+      --brand-hover: #1d4ed8;
+      --error: #dc2626;
+      --error-bg: #fef2f2;
+      --error-line: #fecaca;
+      --shadow: 0 1px 2px rgba(17, 24, 39, 0.04), 0 8px 24px rgba(17, 24, 39, 0.06);
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #0c1015;
+        --surface: #141920;
+        --ink: #f3f4f6;
+        --body: #d1d5db;
+        --muted: #8b949e;
+        --line: #262e39;
+        --line-strong: #374151;
+        --brand: #3b82f6;
+        --brand-hover: #2563eb;
+        --error: #fca5a5;
+        --error-bg: rgba(239, 68, 68, 0.12);
+        --error-line: rgba(248, 113, 113, 0.28);
+        --shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      color: var(--ink);
+      background: var(--canvas);
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    main {
+      width: 100%;
+      max-width: 360px;
+      padding: 28px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+      animation: cardIn 220ms var(--ease) both;
+    }
+    @keyframes cardIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+    .mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      display: grid;
+      place-items: center;
+      background: var(--brand);
+      color: #ffffff;
+      flex: none;
+    }
+    h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 650;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+    }
+    label {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 13px;
+      font-weight: 550;
+      color: var(--body);
+    }
+    input {
+      width: 100%;
+      height: 40px;
+      padding: 0 12px;
+      font: inherit;
+      font-size: 14px;
+      color: var(--ink);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+    input:hover { border-color: var(--line-strong); }
+    input:focus {
+      outline: none;
+      border-color: var(--brand);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 16%, transparent);
+    }
+    input[aria-invalid="true"] {
+      border-color: var(--error);
+      animation: shake 240ms ease;
+    }
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-4px); }
+      75% { transform: translateX(4px); }
+    }
+    #error {
+      margin: 10px 0 0;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--error-line);
+      background: var(--error-bg);
+      color: var(--error);
+      font-size: 12.5px;
+      line-height: 1.45;
+    }
     button {
-      isolation:isolate; position:relative; overflow:hidden; width:100%; min-height:48px;
-      margin-top:calc(var(--space) * 3); padding:12px 20px; border:1px solid var(--ink);
-      border-radius:8px; font:inherit; font-weight:600; color:var(--surface);
-      background:var(--ink); cursor:pointer;
-      transition:transform 150ms var(--ease-out);
+      width: 100%;
+      height: 40px;
+      margin-top: 16px;
+      padding: 0 16px;
+      border: 0;
+      border-radius: 8px;
+      font: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      color: #ffffff;
+      background: var(--brand);
+      cursor: pointer;
+      transition: background-color 140ms ease, transform 100ms ease;
     }
-    button::before {
-      content:""; position:absolute; inset:0; z-index:-1; background:#0a0908;
-      transform:scaleX(0); transform-origin:50%;
-      transition:transform 220ms var(--ease-out);
-    }
-    button:hover::before, button:focus-visible::before { transform:scaleX(1); }
-    button:active { transform:translateY(1px); }
-    input:focus-visible, button:focus-visible { outline:2px solid var(--ink); outline-offset:3px; }
-    #error { color:var(--error); margin-top:var(--space); font-size:14px; }
-    footer { margin-top:calc(var(--space) * 4); font-size:13px; color:var(--muted); }
+    button:hover { background: var(--brand-hover); }
+    button:active { transform: translateY(1px); }
+    button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
     @media (prefers-reduced-motion: reduce) {
-      button, button::before { transition:none; }
+      main, input[aria-invalid="true"] { animation: none; }
+      input, button { transition: none; }
     }
   </style>
 </head>
 <body>
   <main>
-    <h1>gpt-subscribe-studio</h1>
-    <p>输入访问密码，进入测试控制台。</p>
+    <div class="brand">
+      <span class="mark" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11" />
+        </svg>
+      </span>
+      <h1>订阅后台</h1>
+    </div>
     <form method="post" action="/login">
       <label for="password">访问密码</label>
-      <input id="password" name="password" type="password" required autofocus
-        autocomplete="current-password" aria-describedby="error" aria-invalid="{{INVALID}}">
-      <p id="error" role="alert" {{ERROR_HIDDEN}}>密码不正确，请重新输入。</p>
-      <button type="submit">进入控制台</button>
+      <input
+        id="password"
+        name="password"
+        type="password"
+        required
+        autofocus
+        autocomplete="current-password"
+        placeholder="输入密码"
+        aria-describedby="error"
+        aria-invalid="{{INVALID}}"
+      >
+      <p id="error" role="alert" {{ERROR_HIDDEN}}>密码不正确，请重试。</p>
+      <button type="submit">登录</button>
     </form>
-    <footer>gpt-subscribe-studio</footer>
   </main>
 </body>
 </html>

@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import json
 import math
+import os
 import secrets
 import threading
 import time
@@ -227,13 +228,52 @@ def _scoped_idempotency_key(key_id: str, raw_key: str) -> str:
     return f"api:{key_id}:sha256:{digest}"
 
 
+def _iso_from_epoch(value: Any) -> Optional[str]:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+        return datetime.fromtimestamp(float(value), tz=timezone.utc).isoformat()
+    return None
+
+
+def _resolve_job_timestamps(job: Any, meta: Optional[Dict[str, Any]] = None) -> Dict[str, Optional[str]]:
+    created_at = _iso_from_epoch((meta or {}).get("created_at"))
+    finished_at = _iso_from_epoch((meta or {}).get("finished_at"))
+    if created_at is None:
+        created_at = _iso_from_epoch(getattr(job, "started_at", None))
+    if finished_at is None:
+        finished_at = _iso_from_epoch(getattr(job, "finished_at", None))
+    if created_at is None or finished_at is None:
+        db = get_db_optional()
+        if db is not None:
+            row = db.get_quick_pay_by_id(str(getattr(job, "id", "") or ""))
+            if isinstance(row, dict):
+                if created_at is None:
+                    created_at = _iso_from_epoch(row.get("created_at"))
+                if finished_at is None:
+                    finished_at = _iso_from_epoch(row.get("finished_at"))
+    return {"created_at": created_at, "finished_at": finished_at}
+
+
 def _sanitize_developer_job(raw: Dict[str, Any], *, meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     base = _sanitize_public_job(raw, meta=meta)
     plan_code = base.get("plan") or ""
+    status_val = str(base.get("status") or "")
+    finished_at = _iso_from_epoch((meta or {}).get("finished_at"))
+    if finished_at is None and status_val in {"succeeded", "failed"}:
+        events = base.get("events") or []
+        if isinstance(events, list) and events:
+            last_event = events[-1]
+            if isinstance(last_event, dict):
+                finished_at = _iso_from_epoch(last_event.get("created_at"))
+    attempts_raw = raw.get("attempts")
+    attempts = max(1, int(attempts_raw)) if isinstance(attempts_raw, int) and not isinstance(attempts_raw, bool) and attempts_raw > 0 else 1
     return {
         **base,
         "plan_display_name": _PLAN_DISPLAY_NAMES.get(plan_code, plan_code),
         "external_order_id": (meta or {}).get("external_order_id"),
+        "attempts": attempts,
+        "finished_at": finished_at if status_val in {"succeeded", "failed"} else None,
     }
 
 
@@ -261,11 +301,14 @@ class OpenApiCancelRenewIn(BaseModel):
 # ── Developer Open API Endpoints (`/api/v1/*`) ───────────────────────────
 @router.get("/ping")
 async def developer_ping(api_key: Dict[str, Any] = Depends(require_api_key)) -> Dict[str, Any]:
+    from gss_core.config import use_fake_adapters
     from ..main import __version__
 
     return {
         "ok": True,
         "version": __version__,
+        "fake_adapters": bool(use_fake_adapters()),
+        "proxy_sid_pinned": bool(os.environ.get("GSS_PROXY_SID", "").strip()),
         "key_id": api_key["id"],
         "key_name": api_key["name"],
         "key_prefix": api_key["key_prefix"],
@@ -304,6 +347,20 @@ async def developer_plans(api_key: Dict[str, Any] = Depends(require_api_key)) ->
     }
 
 
+def _default_low_price_region_for_plan(plan_norm: str) -> Optional[str]:
+    """Resolve the current lowest-price exit country for a canonical plan."""
+    try:
+        cfg = reference_pricing.apply_to_site_config(load_portal_config())
+        for item in cfg.get("plans") or []:
+            if str(item.get("id") or "").strip().lower() == plan_norm:
+                region = str(item.get("default_region") or "").strip().upper()
+                if len(region) == 2 and region.isalpha():
+                    return region
+    except Exception:
+        pass
+    return None
+
+
 @router.post("/recharges", status_code=202)
 async def create_developer_recharge(
     payload: OpenApiRechargeIn,
@@ -335,11 +392,10 @@ async def create_developer_recharge(
                 "message": "POST /api/v1/recharges 必须在请求头提供 1~200 字符的 Idempotency-Key。",
             },
         )
-    exit_country = (payload.exit_country or "").strip().upper() or None
+    exit_country = (payload.exit_country or "").strip().upper() or _default_low_price_region_for_plan(plan_norm)
     ext_id = (payload.external_order_id or "").strip() or None
     quick_kwargs: Dict[str, Any] = {
         "plan": plan_norm,
-        "exit_country": exit_country,
         "session": payload.session,
         "card": payload.card,
         "mode": ModeIn(
@@ -351,6 +407,8 @@ async def create_developer_recharge(
         "auto_cancel_renew": bool(payload.auto_cancel_renew),
         "debug_checkout_only": False,
     }
+    if exit_country is not None:
+        quick_kwargs["exit_country"] = exit_country
     if payload.billing is not None:
         quick_kwargs["billing"] = payload.billing
     quick_req = QuickPayRequest(**quick_kwargs)
@@ -453,7 +511,96 @@ async def get_developer_recharge(
     if job is None:
         raise HTTPException(404, detail={"code": "not_found", "message": "充值任务不存在。"})
     raw_out = _quick_pay_out(job).model_dump()
-    return _sanitize_developer_job(raw_out, meta=ownership)
+    meta_with_ts = {**ownership, **_resolve_job_timestamps(job, ownership)}
+    return _sanitize_developer_job(raw_out, meta=meta_with_ts)
+
+
+@router.post("/recharges/{job_id}/cancel-auto-renew")
+async def cancel_developer_recharge_auto_renew(
+    job_id: str,
+    api_key: Dict[str, Any] = Depends(require_api_key),
+) -> Dict[str, Any]:
+    """Retry cancelling auto-renewal for a recharge job using GSS's encrypted vault."""
+    db = get_db_optional()
+    if db is None:
+        raise HTTPException(503, detail={"code": "db_unavailable", "message": "暂时无法读取任务状态。"})
+    ownership = db.get_api_task_ownership(job_id, api_key_id=str(api_key["id"]))
+    if ownership is None:
+        raise HTTPException(404, detail={"code": "not_found", "message": "充值任务不存在或不属于当前 API Key。"})
+    job = get_job(job_id)
+    if job is None:
+        raise HTTPException(404, detail={"code": "not_found", "message": "充值任务不存在。"})
+    if str(getattr(job, "auto_renew_status", "") or "").lower() == "canceled":
+        return {
+            "job_id": job.id,
+            "order_id": job.order_id,
+            "auto_renew_status": "canceled",
+            "canceled": True,
+            "already_canceled": True,
+            "auto_renew_canceled_at": getattr(job, "auto_renew_canceled_at", None),
+            "message": "自动续费已关闭。",
+        }
+    order_id = str(getattr(job, "order_id", "") or "").strip()
+    if not order_id:
+        raise HTTPException(409, detail={"code": "order_not_created", "message": "该任务尚未生成底层订单，无法关闭自动续费。"})
+    session_plain: Optional[str] = None
+    try:
+        revealed = order_vault.reveal_order_credentials(order_id, db=db)
+        session_plain = revealed.get("session")
+    except Exception:  # noqa: BLE001
+        session_plain = None
+    if not session_plain:
+        try:
+            from . import orders as orders_router
+            mem = orders_router.vault.get(order_id)
+            if mem is not None and getattr(mem, "session", None):
+                session_plain = str(mem.session)
+        except Exception:  # noqa: BLE001
+            session_plain = None
+    if not session_plain:
+        raise HTTPException(
+            410,
+            detail={
+                "code": "vault_session_unavailable",
+                "message": "该订单的加密 Session 凭证已过期或不可用，请提供 Session 调用 /api/v1/account/cancel-auto-renew。",
+            },
+        )
+    try:
+        credentials = parse_credentials(session_plain)
+    except DomainError as exc:
+        raise _account_http(exc) from None
+    plan = str(ownership.get("plan") or getattr(job, "plan", "") or "")
+    raw_proxy = configured_proxy("account") or configured_proxy("checkout") or ""
+    proxy = align_proxy_region(raw_proxy, credentials["session_country"] or "US") if raw_proxy else ""
+    result = await asyncio.to_thread(
+        cancel_account_auto_renew,
+        session_plain,
+        plan=_normalize_plan(plan) or plan,
+        proxy=proxy or None,
+        account_id=credentials["account_id"],
+    )
+    canceled = bool(result.get("canceled")) or bool(result.get("already_canceled"))
+    now_iso = datetime.now(timezone.utc).isoformat()
+    if canceled:
+        job.auto_renew_status = "canceled"
+        job.auto_renew_canceled_at = now_iso
+        job.auto_renew_error = None
+    else:
+        job.auto_renew_status = "manual_required" if result.get("manual_required") else "failed"
+        job.auto_renew_error = str(result.get("message") or "自动续费关闭失败")[:300]
+    try:
+        db.save_job(job)
+    except Exception:  # noqa: BLE001
+        pass
+    return {
+        "job_id": job.id,
+        "order_id": job.order_id,
+        "auto_renew_status": job.auto_renew_status,
+        "canceled": canceled,
+        "already_canceled": bool(result.get("already_canceled")),
+        "auto_renew_canceled_at": getattr(job, "auto_renew_canceled_at", None),
+        "message": str(result.get("message") or ("自动续费已关闭。" if canceled else "自动续费关闭失败。")),
+    }
 
 
 @router.get("/recharges/{job_id}/stream")
@@ -515,12 +662,9 @@ async def developer_account_subscription(
     except DomainError as exc:
         raise _account_http(exc) from None
     detail = normalize_account_detail(
-        merged["entitlements"],
-        merged["subscriptions"],
+        merged,
         email=email,
         account_id=account_id,
-        warning=merged["warning"],
-        invoices=merged.get("invoices"),
     )
     return AccountSubscriptionOut(**detail)
 

@@ -28,6 +28,63 @@ from . import order_flow, webhooks
 logger = logging.getLogger("gss.reconciler")
 
 BACKOFF_SECONDS = (15.0, 30.0, 60.0, 120.0, 180.0)
+_PERSONAL_CS_PLANS = frozenset({Plan.GO, Plan.PRO_LITE, Plan.PRO, Plan.PRO_MAX})
+
+
+async def _probe_cs_checkout(order_id: str, order: Any, view: Any, secrets: Any) -> bool:
+    """Strictly read-only poll for personal Stripe cs_ checkouts (never submits/confirms)."""
+    if orders.use_fake_adapters():
+        return False
+    checkout_id = str(getattr(secrets, "checkout_session_id", "") or getattr(view, "checkout_session_id", "") or "").strip()
+    publishable_key = str(getattr(secrets, "publishable_key", "") or getattr(view, "publishable_key", "") or "").strip()
+    if not checkout_id.startswith("cs_") or not publishable_key.startswith(("pk_live_", "pk_test_")):
+        return False
+    if view.amount is None or not getattr(view, "currency", None):
+        return False
+    session_raw = str(getattr(secrets, "session", "") or "")
+    proxy = getattr(secrets, "proxy", None)
+
+    def _read_only_poll() -> dict[str, Any]:
+        if vault.get(order_id) is not secrets:
+            return {}
+        from gss_core.chatgpt import ChatGPTClient
+        client = ChatGPTClient.from_raw_session(session_raw, proxy=proxy) if session_raw else ChatGPTClient(access_token="", proxy=proxy)
+        try:
+            polled = client.poll_payment_page(
+                checkout_session_id=checkout_id,
+                publishable_key=publishable_key,
+                attempts=1,
+                interval=0,
+            )
+            return polled if isinstance(polled, dict) else {}
+        finally:
+            client.close()
+
+    payload = await asyncio.to_thread(_read_only_poll)
+    if not payload:
+        return False
+    hosted = orders.hosted_payment_result(payload, checkout_id, view.checkout_url or "")
+    evidence = hosted.receipt_evidence
+    if evidence is None and payload.get("payment_status") in (None, "paid"):
+        from gss_core.chatgpt_parsers import _intent_object
+        from gss_core.plus_har_protocol import cash_receipt
+        pi = _intent_object(payload)
+        env_id = str(payload.get("id") or "")
+        refs_ok = not (env_id.startswith(("cs_", "oaics_")) and env_id != checkout_id)
+        if refs_ok and isinstance(pi, dict) and pi.get("status") == "succeeded" and pi.get("object") in {None, "", "payment_intent"}:
+            for src in (payload, pi):
+                for k in ("session_id", "checkout_session_id", "checkout_id"):
+                    if src.get(k) and src[k] != checkout_id:
+                        refs_ok = False
+            pi_id = str(pi.get("id") or "")
+            if refs_ok and pi_id.startswith("pi_") and "_secret_" not in pi_id:
+                received = pi.get("amount_received") if pi.get("amount_received") is not None else pi.get("amount")
+                pi_currency = str(pi.get("currency") or payload.get("currency") or "").upper()
+                expected_minor = orders._minor(view.amount, view.currency)
+                evidence = cash_receipt(checkout_id, pi_id, received, pi_currency, expected_minor)
+    if evidence is not None:
+        return bool(orders._accept_receipt(order, evidence))
+    return False
 
 _bg_task: Optional[asyncio.Task] = None
 _stop_event: Optional[asyncio.Event] = None
@@ -366,6 +423,11 @@ async def reconcile_order(
                     await orders.poll_team(order_id)
                 elif order.plan is Plan.PLUS:
                     await protocol_cards.get_bind_protocol_status(order_id)
+                    view = orders.store.view(order_id)
+                    if view.payment_status != "succeeded" and secrets is not None and not getattr(secrets, "saved_card_context", None):
+                        await _probe_cs_checkout(order_id, order, view, secrets)
+                elif order.plan in _PERSONAL_CS_PLANS and secrets is not None:
+                    await _probe_cs_checkout(order_id, order, view, secrets)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("reconcile_probe_failed order=%s type=%s", order_id, type(exc).__name__)
 

@@ -4,14 +4,12 @@ import {
   Badge,
   Burger,
   Center,
-  Divider,
   Group,
   Loader,
   Modal,
   NavLink,
   ScrollArea,
   Stack,
-  Text,
   Tooltip,
   useComputedColorScheme,
   useMantineColorScheme,
@@ -45,8 +43,10 @@ import type { Order } from "./api/client";
 import { loadHistory, recordOrder } from "./api/history";
 import { getPaymentLocks } from "./api/ledger";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { OpsOverviewPanel } from "./components/OpsOverviewPanel";
 
+const OpsOverviewPanel = lazy(() =>
+  import("./components/OpsOverviewPanel").then((m) => ({ default: m.OpsOverviewPanel })),
+);
 const SystemDiagnosticsPanel = lazy(() =>
   import("./components/SystemDiagnosticsModal").then((m) => ({ default: m.SystemDiagnosticsPanel })),
 );
@@ -138,43 +138,43 @@ type NavGroupDef = {
 
 const NAV_GROUPS: NavGroupDef[] = [
   {
-    title: "监控",
+    title: "概览",
     items: [
-      { id: "overview", label: "运维总览", icon: <IconLayoutDashboard size={16} stroke={1.8} /> },
-      { id: "diagnostics", label: "系统自检", icon: <IconActivity size={16} stroke={1.8} /> },
+      { id: "overview", label: "总览", icon: <IconLayoutDashboard size={15} stroke={1.75} /> },
+      { id: "diagnostics", label: "系统自检", icon: <IconActivity size={15} stroke={1.75} /> },
     ],
   },
   {
     title: "业务",
     items: [
-      { id: "history", label: "订单记录", icon: <IconListDetails size={16} stroke={1.8} /> },
-      { id: "locks", label: "资金对账", icon: <IconLockOpen size={16} stroke={1.8} /> },
-      { id: "account", label: "账号排查", icon: <IconUserCircle size={16} stroke={1.8} /> },
+      { id: "history", label: "订单记录", icon: <IconListDetails size={15} stroke={1.75} /> },
+      { id: "locks", label: "资金对账", icon: <IconLockOpen size={15} stroke={1.75} /> },
+      { id: "account", label: "账号查询", icon: <IconUserCircle size={15} stroke={1.75} /> },
     ],
   },
   {
     title: "运营",
     items: [
-      { id: "portal-site", label: "门户配置", icon: <IconWorld size={16} stroke={1.8} /> },
-      { id: "pricing", label: "地区比价", icon: <IconCurrencyDollar size={16} stroke={1.8} /> },
-      { id: "developer", label: "开发者 API", icon: <IconKey size={16} stroke={1.8} /> },
+      { id: "portal-site", label: "门户配置", icon: <IconWorld size={15} stroke={1.75} /> },
+      { id: "pricing", label: "地区比价", icon: <IconCurrencyDollar size={15} stroke={1.75} /> },
+      { id: "developer", label: "开发者 API", icon: <IconKey size={15} stroke={1.75} /> },
     ],
   },
   {
-    title: "系统",
+    title: "设置",
     items: [
-      { id: "proxy", label: "代理网关", icon: <IconNetwork size={16} stroke={1.8} /> },
-      { id: "billing", label: "固定账单", icon: <IconMapPin size={16} stroke={1.8} /> },
-      { id: "flags", label: "策略开关", icon: <IconAdjustments size={16} stroke={1.8} /> },
-      { id: "webhooks", label: "告警通知", icon: <IconBell size={16} stroke={1.8} /> },
+      { id: "proxy", label: "代理网关", icon: <IconNetwork size={15} stroke={1.75} /> },
+      { id: "billing", label: "固定账单", icon: <IconMapPin size={15} stroke={1.75} /> },
+      { id: "flags", label: "策略开关", icon: <IconAdjustments size={15} stroke={1.75} /> },
+      { id: "webhooks", label: "告警通知", icon: <IconBell size={15} stroke={1.75} /> },
     ],
   },
   {
     title: "工具",
     items: [
-      { id: "batch", label: "批量体检", icon: <IconChecklist size={16} stroke={1.8} /> },
-      { id: "quick", label: "内部代充", icon: <IconBolt size={16} stroke={1.8} /> },
-      { id: "order", label: "分步调试", icon: <IconCode size={16} stroke={1.8} /> },
+      { id: "batch", label: "批量体检", icon: <IconChecklist size={15} stroke={1.75} /> },
+      { id: "quick", label: "内部代充", icon: <IconBolt size={15} stroke={1.75} /> },
+      { id: "order", label: "分步调试", icon: <IconCode size={15} stroke={1.75} /> },
     ],
   },
 ];
@@ -227,9 +227,18 @@ function shouldShowLogout(): boolean {
 }
 
 const helpItems = [
-  { title: "在哪里查看订单和结算币种？", body: "在左侧「业务 → 订单记录」服务端账本中按状态、套餐、日期或订单号查询，并支持导出脱敏 CSV。" },
-  { title: "出现已付款待交付或 unknown 怎么办？", body: "后台只读对账器会自动按阶梯退避复核；也可以在「资金对账」手动触发只读对账，或在核实未扣款后人工安全解锁。" },
-  { title: "如何修改前台门户文案、公告或参考价？", body: "在「运营」分组下的「门户配置」和「地区比价」中直接调整并保存，刷新用户端 `/` 即可生效。" },
+  {
+    title: "查询与导出订单",
+    body: "进入「订单记录」，按状态、关键词或展开筛选查找，支持导出 CSV。",
+  },
+  {
+    title: "待核对或待交付订单",
+    body: "系统会自动复核；也可以在「资金对账」手动核对，或确认未扣款后解锁。",
+  },
+  {
+    title: "修改前台文案与参考价",
+    body: "在「门户配置」和「地区比价」保存后，刷新前台即可生效。",
+  },
 ];
 
 function PanelFallback() {
@@ -237,6 +246,30 @@ function PanelFallback() {
     <Center py="xl">
       <Loader size="sm" />
     </Center>
+  );
+}
+
+function TabPane({
+  visited,
+  active,
+  title,
+  children,
+}: {
+  visited?: boolean;
+  active: boolean;
+  title: string;
+  children: ReactNode;
+}) {
+  if (!visited) return null;
+  return (
+    <div
+      className={active ? "admin-tab-panel admin-tab-panel--active" : "admin-tab-panel"}
+      hidden={!active}
+    >
+      <ErrorBoundary title={title}>
+        <Suspense fallback={<PanelFallback />}>{children}</Suspense>
+      </ErrorBoundary>
+    </div>
   );
 }
 
@@ -259,14 +292,14 @@ export function App() {
   const record = useCallback((order: Order) => setHistory(recordOrder(order)), []);
 
   useEffect(() => {
-    const label = TAB_LABEL_MAP[view] || "运维总览";
-    document.title = `${label} · GPT 运维后台`;
+    const label = TAB_LABEL_MAP[view] || "总览";
+    document.title = `${label} · 订阅后台`;
   }, [view]);
 
   useEffect(() => {
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) {
-      themeMeta.setAttribute("content", scheme === "dark" ? "#101922" : "#f3f8fc");
+      themeMeta.setAttribute("content", scheme === "dark" ? "#0c1015" : "#f7f8fa");
     }
     const schemeMeta = document.querySelector('meta[name="color-scheme"]');
     if (schemeMeta) {
@@ -341,129 +374,146 @@ export function App() {
     window.location.href = "/login";
   }
 
+  const queueBusy = Boolean(
+    health && (health.queue.running > 0 || health.queue.queued > 0 || health.queue.draining),
+  );
+  const statusTone = !health
+    ? "muted"
+    : health.queue.draining || health.fake_adapters
+      ? "warning"
+      : "success";
+  const statusLabel = !health
+    ? ""
+    : health.queue.draining
+      ? "排空中"
+      : health.fake_adapters
+        ? "模拟模式"
+        : "正常";
+
   return (
     <AppShell
       className="studio-app"
-      header={{ height: 56 }}
-      navbar={{ width: 176, breakpoint: "md", collapsed: { mobile: !navOpened } }}
+      header={{ height: 52 }}
+      navbar={{ width: 188, breakpoint: "md", collapsed: { mobile: !navOpened } }}
       padding={0}
     >
       <AppShell.Header className="admin-header">
         <div className="admin-header-inner">
-          <Group gap="sm" wrap="nowrap">
+          <Group gap="xs" wrap="nowrap">
             <Burger
               opened={navOpened}
               onClick={() => setNavOpened((o) => !o)}
               hiddenFrom="md"
               size="sm"
-              aria-label="切换侧边导航"
+              aria-label="切换导航"
             />
             <h1 className="studio-identity">
               <button
                 type="button"
                 className="studio-brand"
                 onClick={() => navigate("overview")}
-                aria-label="GPT 运维管理后台首页"
+                aria-label="订阅后台首页"
               >
-                <span className="brand-mark"><IconBolt size={20} aria-hidden="true" /></span>
-                <span>GPT 运维管理后台</span>
+                <span className="brand-mark"><IconBolt size={15} stroke={2.2} aria-hidden="true" /></span>
+                <span>订阅后台</span>
               </button>
             </h1>
           </Group>
 
-          <Group gap="xs" wrap="nowrap" className="header-tools">
+          <Group gap={6} wrap="nowrap" className="header-tools">
             {health && (
-              <Group gap={6} visibleFrom="sm" wrap="nowrap">
-                <Badge
-                  size="sm"
-                  variant="light"
-                  color={health.queue.draining ? "orange" : health.fake_adapters ? "yellow" : "green"}
-                  style={{ cursor: "pointer" }}
-                  onClick={() => navigate("diagnostics")}
-                >
-                  {health.queue.draining
-                    ? "排空中"
-                    : health.fake_adapters
-                      ? "离线模拟"
-                      : "服务正常"}
-                </Badge>
-                <Badge
-                  size="sm"
-                  variant="light"
-                  color="blue"
-                  style={{ cursor: "pointer" }}
-                  onClick={() => navigate("overview")}
-                >
-                  队列 {health.queue.running}/{health.queue.max_concurrency}
+              <button
+                type="button"
+                className="header-status-btn"
+                onClick={() => navigate("diagnostics")}
+              >
+                <span className={`ledger-dot ledger-dot--${statusTone}`} aria-hidden="true" />
+                <span>{statusLabel}</span>
+              </button>
+            )}
+
+            {queueBusy && health && (
+              <button
+                type="button"
+                className="header-status-btn header-status-btn--active"
+                onClick={() => navigate("overview")}
+              >
+                <span className="ledger-dot ledger-dot--pending ops-dot-live" aria-hidden="true" />
+                <span>
+                  处理中 {health.queue.running}/{health.queue.max_concurrency}
                   {health.queue.queued > 0 ? ` · 排队 ${health.queue.queued}` : ""}
-                </Badge>
-              </Group>
+                </span>
+              </button>
             )}
 
             {heldLocks > 0 && (
               <Badge
                 size="sm"
                 color="red"
-                variant="filled"
+                variant="light"
                 style={{ cursor: "pointer" }}
                 onClick={() => navigate("locks")}
               >
-                活跃锁 {heldLocks}
+                待核对 {heldLocks}
               </Badge>
             )}
 
-            <Tooltip label="运维指引">
+            <Tooltip label="使用说明">
               <ActionIcon
-                variant="default"
+                variant="subtle"
+                color="gray"
                 className="theme-toggle"
                 onClick={() => setHelpOpened(true)}
-                aria-label="打开运维指引"
+                aria-label="使用说明"
               >
-                <IconHelpCircle size={17} />
+                <IconHelpCircle size={16} stroke={1.75} />
               </ActionIcon>
             </Tooltip>
 
-            <Tooltip label="打开用户端充值门户">
+            <Tooltip label="打开前台">
               <ActionIcon
                 component="a"
                 href="/"
                 target="_blank"
                 rel="noopener noreferrer"
-                variant="default"
+                variant="subtle"
+                color="gray"
                 className="theme-toggle"
-                aria-label="打开用户端充值门户"
+                aria-label="打开前台"
               >
-                <IconExternalLink size={17} />
+                <IconExternalLink size={16} stroke={1.75} />
               </ActionIcon>
             </Tooltip>
 
-            <Tooltip label={scheme === "dark" ? "浅色模式" : "深色模式"}>
+            <Tooltip label={scheme === "dark" ? "浅色" : "深色"}>
               <ActionIcon
-                variant="default"
+                variant="subtle"
+                color="gray"
                 className="theme-toggle"
                 onClick={toggleColorScheme}
                 aria-label="切换主题"
               >
-                {scheme === "dark" ? <IconSun size={17} /> : <IconMoon size={17} />}
+                {scheme === "dark" ? <IconSun size={16} stroke={1.75} /> : <IconMoon size={16} stroke={1.75} />}
               </ActionIcon>
             </Tooltip>
 
             {showLogout && (
               <button type="button" className="logout-button" onClick={() => void logout()}>
-                <IconLogout size={16} />退出
+                <IconLogout size={15} stroke={1.75} />
+                <span>退出</span>
               </button>
             )}
           </Group>
         </div>
       </AppShell.Header>
 
-      <AppShell.Navbar className="admin-navbar" p={8}>
+      <AppShell.Navbar className="admin-navbar" p={10}>
         <AppShell.Section grow component={ScrollArea} scrollbarSize={4}>
-          <div className="admin-nav-groups">
+          <nav className="admin-nav-groups" aria-label="主导航">
             {NAV_GROUPS.map((group) => (
               <div key={group.title} className="admin-nav-group">
                 <div className="admin-nav-group-label">{group.title}</div>
-                <Stack gap={2}>
+                <Stack gap={1}>
                   {group.items.map((item) => (
                     <NavLink
                       key={item.id}
@@ -471,7 +521,7 @@ export function App() {
                       leftSection={item.icon}
                       rightSection={
                         item.id === "locks" && heldLocks > 0 ? (
-                          <Badge size="xs" color="red" variant="filled">{heldLocks}</Badge>
+                          <span className="admin-nav-count">{heldLocks}</span>
                         ) : undefined
                       }
                       active={view === item.id}
@@ -482,181 +532,85 @@ export function App() {
                 </Stack>
               </div>
             ))}
-          </div>
-        </AppShell.Section>
-
-        <AppShell.Section pt={8}>
-          <Divider mb={8} color="var(--studio-line)" />
-          <Group justify="space-between" px={8} pb={2} gap={4} wrap="nowrap">
-            <Text fz={11} c="dimmed" truncate>
-              {showLogout ? "鉴权模式" : "本地模式"}
-            </Text>
-            <Text fz={11} c="dimmed">v{health?.version || "0.2.0"}</Text>
-          </Group>
+          </nav>
         </AppShell.Section>
       </AppShell.Navbar>
 
       <AppShell.Main className="admin-main">
         <div className="admin-content">
-          <ErrorBoundary title="管理后台发生异常">
-            <div style={{ display: view === "overview" ? "block" : "none" }}>
-              <ErrorBoundary title="运维总览加载失败">
-                <OpsOverviewPanel
-                  active={view === "overview"}
-                  onNavigate={navigate}
-                  onHealthUpdate={setHealth}
-                  onLocksChanged={notifyLocksChanged}
-                />
-              </ErrorBoundary>
-            </div>
+          <ErrorBoundary title="后台加载失败">
+            <TabPane visited={visitedTabs.overview} active={view === "overview"} title="总览加载失败">
+              <OpsOverviewPanel
+                active={view === "overview"}
+                onNavigate={navigate}
+                onHealthUpdate={setHealth}
+                onLocksChanged={notifyLocksChanged}
+              />
+            </TabPane>
 
-            {visitedTabs.diagnostics && (
-              <div style={{ display: view === "diagnostics" ? "block" : "none" }}>
-                <ErrorBoundary title="系统自检加载失败">
-                  <Suspense fallback={<PanelFallback />}>
-                    <SystemDiagnosticsPanel active={view === "diagnostics"} onNavigate={navigate} />
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            )}
+            <TabPane visited={visitedTabs.diagnostics} active={view === "diagnostics"} title="系统自检加载失败">
+              <SystemDiagnosticsPanel active={view === "diagnostics"} onNavigate={navigate} />
+            </TabPane>
 
-            {visitedTabs.history && (
-              <div style={{ display: view === "history" ? "block" : "none" }}>
-                <ErrorBoundary title="订单记录加载失败">
-                  <Suspense fallback={<PanelFallback />}>
-                    <ServerLedgerPanel
-                      active={view === "history"}
-                      localHistory={history}
-                      onLocksChanged={notifyLocksChanged}
-                    />
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            )}
+            <TabPane visited={visitedTabs.history} active={view === "history"} title="订单记录加载失败">
+              <ServerLedgerPanel
+                active={view === "history"}
+                localHistory={history}
+                onLocksChanged={notifyLocksChanged}
+              />
+            </TabPane>
 
-            {visitedTabs.locks && (
-              <div style={{ display: view === "locks" ? "block" : "none" }}>
-                <ErrorBoundary title="资金对账加载失败">
-                  <Suspense fallback={<PanelFallback />}>
-                    <LocksPanel
-                      active={view === "locks"}
-                      onCountChange={setHeldLocks}
-                      onLocksChanged={notifyLocksChanged}
-                    />
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            )}
+            <TabPane visited={visitedTabs.locks} active={view === "locks"} title="资金对账加载失败">
+              <LocksPanel
+                active={view === "locks"}
+                onCountChange={setHeldLocks}
+                onLocksChanged={notifyLocksChanged}
+              />
+            </TabPane>
 
-            {visitedTabs.account && (
-              <div style={{ display: view === "account" ? "block" : "none" }}>
-                <ErrorBoundary title="账号与账单排查加载失败">
-                  <Suspense fallback={<PanelFallback />}>
-                    <AccountInspectorPanel />
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            )}
+            <TabPane visited={visitedTabs.account} active={view === "account"} title="账号查询加载失败">
+              <AccountInspectorPanel />
+            </TabPane>
 
-            {visitedTabs["portal-site"] && (
-              <div style={{ display: view === "portal-site" ? "block" : "none" }}>
-                <ErrorBoundary title="门户站点配置加载失败">
-                  <Suspense fallback={<PanelFallback />}>
-                    <PortalSitePanel />
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            )}
+            <TabPane visited={visitedTabs["portal-site"]} active={view === "portal-site"} title="门户配置加载失败">
+              <PortalSitePanel />
+            </TabPane>
 
-            {visitedTabs.pricing && (
-              <div style={{ display: view === "pricing" ? "block" : "none" }}>
-                <ErrorBoundary title="地区比价加载失败">
-                  <Suspense fallback={<PanelFallback />}>
-                    <ReferencePricingPanel />
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            )}
+            <TabPane visited={visitedTabs.pricing} active={view === "pricing"} title="地区比价加载失败">
+              <ReferencePricingPanel />
+            </TabPane>
 
-            {visitedTabs.developer && (
-              <div style={{ display: view === "developer" ? "block" : "none" }}>
-                <ErrorBoundary title="开发者 API 加载失败">
-                  <Suspense fallback={<PanelFallback />}>
-                    <DeveloperApiPanel active={view === "developer"} />
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            )}
+            <TabPane visited={visitedTabs.developer} active={view === "developer"} title="开发者 API 加载失败">
+              <DeveloperApiPanel active={view === "developer"} />
+            </TabPane>
 
-            {visitedTabs.proxy && (
-              <div style={{ display: view === "proxy" ? "block" : "none" }}>
-                <ErrorBoundary title="代理网关加载失败">
-                  <Suspense fallback={<PanelFallback />}>
-                    <ProxySettings />
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            )}
+            <TabPane visited={visitedTabs.proxy} active={view === "proxy"} title="代理网关加载失败">
+              <ProxySettings />
+            </TabPane>
 
-            {visitedTabs.billing && (
-              <div style={{ display: view === "billing" ? "block" : "none" }}>
-                <ErrorBoundary title="固定账单加载失败">
-                  <Suspense fallback={<PanelFallback />}>
-                    <FixedBillingSettings onNavigate={navigate} />
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            )}
+            <TabPane visited={visitedTabs.billing} active={view === "billing"} title="固定账单加载失败">
+              <FixedBillingSettings onNavigate={navigate} />
+            </TabPane>
 
-            {visitedTabs.flags && (
-              <div style={{ display: view === "flags" ? "block" : "none" }}>
-                <ErrorBoundary title="运行策略开关加载失败">
-                  <Suspense fallback={<PanelFallback />}>
-                    <RuntimeFlagsPanel />
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            )}
+            <TabPane visited={visitedTabs.flags} active={view === "flags"} title="策略开关加载失败">
+              <RuntimeFlagsPanel />
+            </TabPane>
 
-            {visitedTabs.webhooks && (
-              <div style={{ display: view === "webhooks" ? "block" : "none" }}>
-                <ErrorBoundary title="告警通知加载失败">
-                  <Suspense fallback={<PanelFallback />}>
-                    <WebhookSettings />
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            )}
+            <TabPane visited={visitedTabs.webhooks} active={view === "webhooks"} title="告警通知加载失败">
+              <WebhookSettings />
+            </TabPane>
 
-            {visitedTabs.batch && (
-              <div style={{ display: view === "batch" ? "block" : "none" }}>
-                <ErrorBoundary title="批量体检与入队加载失败">
-                  <Suspense fallback={<PanelFallback />}>
-                    <BatchPreflightPanel />
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            )}
+            <TabPane visited={visitedTabs.batch} active={view === "batch"} title="批量体检加载失败">
+              <BatchPreflightPanel />
+            </TabPane>
 
-            {visitedTabs.quick && (
-              <div style={{ display: view === "quick" ? "block" : "none" }}>
-                <ErrorBoundary title="内部代充面板加载失败">
-                  <Suspense fallback={<PanelFallback />}>
-                    <QuickPay lockRevision={lockRevision} onLocksChanged={notifyLocksChanged} />
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            )}
+            <TabPane visited={visitedTabs.quick} active={view === "quick"} title="内部代充加载失败">
+              <QuickPay lockRevision={lockRevision} onLocksChanged={notifyLocksChanged} />
+            </TabPane>
 
-            {visitedTabs.order && (
-              <div style={{ display: view === "order" ? "block" : "none" }}>
-                <ErrorBoundary title="协议分步调试面板加载失败">
-                  <Suspense fallback={<PanelFallback />}>
-                    <OrderNew onRecord={record} />
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            )}
+            <TabPane visited={visitedTabs.order} active={view === "order"} title="分步调试加载失败">
+              <OrderNew onRecord={record} />
+            </TabPane>
           </ErrorBoundary>
         </div>
       </AppShell.Main>
@@ -664,20 +618,17 @@ export function App() {
       <Modal
         opened={helpOpened}
         onClose={() => setHelpOpened(false)}
-        title="运维指引"
-        size="md"
-        radius="lg"
-        padding="lg"
-        centered
+        title="使用说明"
+        size="sm"
       >
-        <Stack gap="sm">
+        <div className="ops-list-divide">
           {helpItems.map(({ title, body }) => (
             <div key={title} className="admin-help-item">
               <div className="admin-help-item-title">{title}</div>
               <div className="admin-help-item-body">{body}</div>
             </div>
           ))}
-        </Stack>
+        </div>
       </Modal>
     </AppShell>
   );

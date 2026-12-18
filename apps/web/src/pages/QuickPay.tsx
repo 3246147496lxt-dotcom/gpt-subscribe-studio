@@ -1,5 +1,5 @@
 import {
-  Alert, Badge, Button, Card, Checkbox, Group, Modal, PasswordInput, Select, Stack, Switch, Text, Textarea, TextInput, Title,
+  Alert, Badge, Button, Checkbox, Group, Modal, PasswordInput, Select, Stack, Switch, Text, Textarea, TextInput,
 } from "@mantine/core";
 import { IconBolt, IconRefresh, IconShieldCheck } from "@tabler/icons-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -22,6 +22,7 @@ import {
 import { getSystemDiagnostics } from "../api/system";
 import { CardExpiryInput } from "../card-payment/CardExpiryInput";
 import { isValidCardExpiry } from "../card-payment/cardExpiry";
+import { AdminPageHeader } from "../components/AdminPageHeader";
 import { SessionPreviewBar } from "../components/SessionPreviewBar";
 import {
   isConfirmedRejection,
@@ -155,7 +156,7 @@ export function QuickPay({
   const [unlockNote, setUnlockNote] = useState("");
   const [unlockBusy, setUnlockBusy] = useState(false);
 
-  const [billingHint, setBillingHint] = useState("账单地址：由服务端固定核验配置决定（只读）");
+  const [billingHint, setBillingHint] = useState("账单：固定美国免税地址");
   const [preflightBusy, setPreflightBusy] = useState(false);
   const [preflightDeep, setPreflightDeep] = useState(false);
   const [preflight, setPreflight] = useState<PreflightResult | null>(null);
@@ -501,57 +502,54 @@ export function QuickPay({
 
   return (
     <Stack gap="lg">
+      <AdminPageHeader
+        title="内部代充"
+        badge={
+          queueStatus ? (
+            <span className="ops-hero-meta">
+              {queueStatus.stats.draining
+                ? "排空中"
+                : `队列 ${queueStatus.stats.running}/${queueStatus.stats.max_concurrency}${queueStatus.stats.queued > 0 ? ` · 排队 ${queueStatus.stats.queued}` : ""}`}
+            </span>
+          ) : null
+        }
+        actions={
+          <Button
+            size="xs"
+            variant="default"
+            leftSection={<IconRefresh size={14} />}
+            loading={queueLoading}
+            onClick={() => void refreshQueue()}
+          >
+            刷新队列
+          </Button>
+        }
+      />
+
       {locked && (
-        <Alert color="red" title="已锁定：存在未核销的 unknown 订单">
-          订单 {locked.order_id || "-"} 的扣款结果待核对。当前页面禁止再次提交；请核对银行账单后再解锁。
-          <Group mt="sm">
-            <Button color="red" variant="outline" onClick={() => setUnlockOpen(true)}>
-              人工确认账单未扣款
+        <Alert color="red" title="账号已锁定">
+          订单 {locked.order_id || "-"} 扣款结果待核对，请确认账单后再解锁。
+          <Group mt="xs">
+            <Button size="xs" color="red" variant="light" onClick={() => setUnlockOpen(true)}>
+              核对并解锁
             </Button>
           </Group>
         </Alert>
       )}
 
-      <Card withBorder radius="lg" p="lg" className="workspace-panel">
+      {queueStatus?.stats.draining && (
+        <Alert color="orange">
+          服务正在排空收尾，暂不接收新任务，请稍后刷新。
+        </Alert>
+      )}
+
+      <section className="ops-panel">
         <Stack gap="md">
-          <Group justify="space-between" align="flex-start" wrap="wrap">
-            <div>
-              <Title order={2}>一键充值</Title>
-              <Text c="dimmed" size="sm" mt={4}>
-                支持提交前自动体检、持久化队列排队与优雅停机保护；仅建单不收集银行卡资料。
-              </Text>
-            </div>
-            {queueStatus && (
-              <Group gap="xs">
-                <Badge color={queueStatus.stats.draining ? "orange" : "blue"} variant="light">
-                  {queueStatus.stats.draining
-                    ? "服务排空中"
-                    : `运行中 ${queueStatus.stats.running}/${queueStatus.stats.max_concurrency} · 排队 ${queueStatus.stats.queued}`}
-                </Badge>
-                <Button
-                  size="xs"
-                  variant="subtle"
-                  leftSection={<IconRefresh size={14} />}
-                  loading={queueLoading}
-                  onClick={() => void refreshQueue()}
-                >
-                  刷新队列
-                </Button>
-              </Group>
-            )}
-          </Group>
-
-          {queueStatus?.stats.draining && (
-            <Alert color="orange" title="服务正在重启排空">
-              当前服务正等待在途任务安全收尾，暂不接收新任务，请稍后刷新再提交。
-            </Alert>
-          )}
-
           <div>
             <Textarea
-              label="ChatGPT Session JSON"
-              placeholder="粘贴完整 session JSON"
-              rows={7}
+              label="Session JSON"
+              placeholder="粘贴完整 ChatGPT Session JSON"
+              rows={6}
               value={session}
               onChange={(event) => {
                 setSession(event.currentTarget.value);
@@ -560,9 +558,9 @@ export function QuickPay({
               disabled={busy}
               styles={{
                 input: {
-                  height: 180,
+                  height: 156,
                   resize: "none",
-                  fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                  fontFamily: "var(--studio-mono)",
                   fontSize: 12,
                 },
               }}
@@ -576,14 +574,6 @@ export function QuickPay({
               }}
             />
           </div>
-
-          <Switch
-            checked={autoCancelRenew}
-            onChange={(event) => setAutoCancelRenew(event.currentTarget.checked)}
-            disabled={busy}
-            label="充值后自动关闭连续订阅"
-            description="扣款成功后设置到期不自动续费，保留当前周期权益；不会退款。"
-          />
 
           <Group grow align="end">
             <Select
@@ -600,9 +590,8 @@ export function QuickPay({
               ]}
             />
             <Select
-              label="出口国家 / 币种"
-              description="默认同步「代理设置」的出口地区，可按单自由更换；账单地址由服务端固定核验配置决定。"
-              placeholder="正在同步代理默认地区…"
+              label="出口地区"
+              placeholder="默认代理地区"
               value={exitCountry || null}
               onChange={(value) => {
                 exitTouchedRef.current = true;
@@ -614,23 +603,11 @@ export function QuickPay({
             />
           </Group>
 
-          <Switch
-            checked={debugOnly}
-            onChange={(event) => {
-              const next = event.currentTarget.checked;
-              if (next) clearCardMemory();
-              setDebugOnly(next);
-            }}
-            disabled={busy}
-            label="仅建单调试（不提交卡）"
-            description="开发测试用：只创建结账单，不执行扣款。"
-          />
-
           {!debugOnly && (
             <Stack gap="sm">
               <TextInput
                 label="卡号"
-                placeholder="4 位自动分组输入"
+                placeholder="输入卡号"
                 inputMode="numeric"
                 autoComplete="off"
                 value={cardNumber}
@@ -638,7 +615,7 @@ export function QuickPay({
                 onBlur={() => setCardBlurred(true)}
                 onChange={(event) => setCardNumber(formatCardNumber(event.currentTarget.value))}
                 disabled={busy}
-                error={cardLuhnWarn ? "卡号校验位疑似有误，请核对是否漏输或输错数字" : undefined}
+                error={cardLuhnWarn ? "卡号校验有误，请核对" : undefined}
                 rightSection={cardBrand ? <Badge size="xs" variant="light">{cardBrand}</Badge> : undefined}
                 rightSectionWidth={cardBrand ? 96 : undefined}
               />
@@ -655,7 +632,7 @@ export function QuickPay({
                 />
                 <PasswordInput
                   label="CVC"
-                  placeholder="3-4 位安全码"
+                  placeholder="3–4 位"
                   inputMode="numeric"
                   autoComplete="off"
                   maxLength={4}
@@ -667,29 +644,54 @@ export function QuickPay({
             </Stack>
           )}
 
-          <Group justify="space-between" align="center" wrap="wrap" gap="sm">
-            <Stack gap={4}>
-              <Text size="sm" c="dimmed">{billingHint}</Text>
+          <Switch
+            size="sm"
+            checked={autoCancelRenew}
+            onChange={(event) => setAutoCancelRenew(event.currentTarget.checked)}
+            disabled={busy}
+            label="充值后自动关闭续费"
+          />
+
+          <details className="ops-disclosure" open={debugOnly || preflightDeep}>
+            <summary>更多选项</summary>
+            <Stack gap="xs" className="ops-disclosure-body">
+              <Switch
+                size="xs"
+                checked={debugOnly}
+                onChange={(event) => {
+                  const next = event.currentTarget.checked;
+                  if (next) clearCardMemory();
+                  setDebugOnly(next);
+                }}
+                disabled={busy}
+                label="仅建单（不提交卡）"
+              />
               <Checkbox
                 size="xs"
                 checked={preflightDeep}
                 onChange={(event) => setPreflightDeep(event.currentTarget.checked)}
                 disabled={busy || preflightBusy}
-                label="体检时含上游订阅状态与代理连通实测（不扣款）"
+                label="体检时测试代理连通与账号订阅状态"
               />
             </Stack>
-            <Group gap="sm">
+          </details>
+
+          <Group justify="space-between" align="center" wrap="wrap" gap="sm" pt={4}>
+            <Text size="xs" c="dimmed">{billingHint}</Text>
+            <Group gap="xs">
               <Button
+                size="xs"
                 variant="default"
-                leftSection={<IconShieldCheck size={17} />}
+                leftSection={<IconShieldCheck size={14} />}
                 loading={preflightBusy}
                 disabled={busy || preflightBusy}
                 onClick={() => void runPreflight()}
               >
-                提交前体检
+                体检
               </Button>
               <Button
-                leftSection={<IconBolt size={17} />}
+                size="sm"
+                leftSection={<IconBolt size={15} />}
                 loading={busy}
                 disabled={busy || Boolean(locked) || Boolean(queueStatus?.stats.draining)}
                 onClick={() => void submit()}
@@ -700,7 +702,7 @@ export function QuickPay({
           </Group>
 
           {preflight && (
-            <Alert color={preflight.ok ? "green" : "red"} title={`前置体检结果（${preflight.elapsed_ms} ms）`}>
+            <Alert color={preflight.ok ? "green" : "red"} title={`体检结果（${preflight.elapsed_ms} ms）`}>
               <Stack gap={6}>
                 <Text size="sm">{preflight.summary}</Text>
                 {preflight.checks.map((item) => (
@@ -710,7 +712,7 @@ export function QuickPay({
                       variant="light"
                       color={item.status === "pass" ? "green" : item.status === "warn" ? "orange" : "red"}
                     >
-                      {item.status === "pass" ? "通过" : item.status === "warn" ? "提示" : "阻断"}
+                      {item.status === "pass" ? "通过" : item.status === "warn" ? "提醒" : "异常"}
                     </Badge>
                     <Text size="xs">
                       <strong>{item.label}</strong>：{item.message}
@@ -721,9 +723,9 @@ export function QuickPay({
             </Alert>
           )}
 
-          {error && <Alert color="red" title="请求失败">{error}</Alert>}
+          {error && <Alert color="red" withCloseButton onClose={() => setError(null)}>{error}</Alert>}
         </Stack>
-      </Card>
+      </section>
 
       {job && (
         <QuickPayJobCard

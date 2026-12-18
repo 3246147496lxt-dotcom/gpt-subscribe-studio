@@ -1,7 +1,8 @@
-import { Badge, Button, Card, Group, Stack, Table, Text, Title } from "@mantine/core";
+import { Button, Group, Stack, Table, Text } from "@mantine/core";
 import { IconRefresh } from "@tabler/icons-react";
 
 import type { QueueJobSummary } from "../../api/quickPay";
+import { formatDurationMs, formatMonthDayTime } from "../../utils/orderLedgerFormat";
 import { CopyIdBadge } from "../CopyIdBadge";
 import { FAILURE_LABEL, STAGE_LABEL } from "./constants";
 
@@ -21,64 +22,63 @@ export function QuickPayQueueTable({
   if (jobs.length === 0) return null;
 
   return (
-    <Card withBorder radius="lg" p="lg" className="workspace-panel">
-      <Group justify="space-between" wrap="wrap" gap="xs">
-        <Title order={4}>服务端持久化任务队列（近期 {jobs.length} 条）</Title>
-        <Button size="xs" variant="subtle" leftSection={<IconRefresh size={14} />} loading={loading} onClick={onRefresh}>
+    <section className="ops-panel ops-panel--flush">
+      <div className="ops-panel-head">
+        <div className="ops-panel-title-wrap">
+          <h3 className="ops-panel-title">近期任务</h3>
+          <span className="ops-panel-sub">{jobs.length}</span>
+        </div>
+        <Button size="compact-xs" variant="subtle" color="gray" leftSection={<IconRefresh size={13} />} loading={loading} onClick={onRefresh}>
           刷新
         </Button>
-      </Group>
-      <Table.ScrollContainer minWidth={660} mt="sm">
-        <Table highlightOnHover withTableBorder fz="xs">
+      </div>
+      <Table.ScrollContainer minWidth={620}>
+        <Table className="ledger-clean-table" highlightOnHover={false}>
           <Table.Thead>
             <Table.Tr>
-              <Table.Th>作业 ID</Table.Th>
-              <Table.Th>状态 / 阶段与失败原因</Table.Th>
+              <Table.Th>任务号</Table.Th>
+              <Table.Th>状态</Table.Th>
               <Table.Th>金额</Table.Th>
               <Table.Th>耗时</Table.Th>
-              <Table.Th>创建时间</Table.Th>
+              <Table.Th>时间</Table.Th>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
             {jobs.map((item) => {
               const selected = activeJobId === item.job_id;
               const failHint = item.status === "failed"
-                ? (item.failure_code ? (FAILURE_LABEL[item.failure_code] || item.failure_code) : "点击查看失败步骤与诊断")
+                ? (item.failure_code ? (FAILURE_LABEL[item.failure_code] || item.failure_code) : "查看原因")
                 : null;
+              const tone = item.status === "succeeded"
+                ? "success"
+                : item.status === "failed"
+                  ? "failed"
+                  : item.status === "unknown" || item.status === "requires_action"
+                    ? "warning"
+                    : "pending";
+              const duration = formatDurationMs(item.timings_ms?.total_ms);
+
               return (
                 <Table.Tr
                   key={item.job_id}
-                  style={{
-                    cursor: "pointer",
-                    background: selected ? "var(--studio-tint)" : undefined,
-                  }}
+                  className="ops-clickable-row"
+                  style={{ background: selected ? "var(--studio-tint)" : undefined }}
                   onClick={() => onSelectJob(item.job_id)}
                 >
-                  <Table.Td><CopyIdBadge value={item.job_id} prefixLength={10} /></Table.Td>
+                  <Table.Td onClick={(e) => e.stopPropagation()}>
+                    <CopyIdBadge value={item.job_id} prefixLength={10} />
+                  </Table.Td>
                   <Table.Td>
                     <Stack gap={2}>
                       <Group gap={6} wrap="nowrap">
-                        <Badge
-                          size="xs"
-                          color={
-                            item.status === "succeeded"
-                              ? "green"
-                              : item.status === "failed"
-                                ? "red"
-                                : item.status === "unknown" || item.status === "requires_action"
-                                  ? "orange"
-                                  : "blue"
-                          }
-                        >
-                          {item.status}
-                        </Badge>
-                        <span>
+                        <span className={`ledger-pill ledger-pill--status-${tone}`}>
+                          <span className={`ledger-dot ledger-dot--${tone}`} />
                           {item.status === "queued" && item.queue_position
-                            ? `排队第 ${item.queue_position} 位`
+                            ? `排队 #${item.queue_position}`
                             : STAGE_LABEL[item.stage] || item.stage}
                         </span>
                         {item.failure_code && (
-                          <Badge size="xs" color="red" variant="outline">{item.failure_code}</Badge>
+                          <span className="ops-fail-code-sub" style={{ marginTop: 0 }}>{item.failure_code}</span>
                         )}
                       </Group>
                       {failHint && (
@@ -86,15 +86,21 @@ export function QuickPayQueueTable({
                       )}
                     </Stack>
                   </Table.Td>
-                  <Table.Td>{item.amount ? `${item.amount} ${item.currency || ""}` : "-"}</Table.Td>
-                  <Table.Td>{item.timings_ms?.total_ms != null ? `${item.timings_ms.total_ms} ms` : "-"}</Table.Td>
-                  <Table.Td style={{ whiteSpace: "nowrap" }}>{new Date(item.created_at).toLocaleString()}</Table.Td>
+                  <Table.Td>
+                    {item.amount ? <span className="ledger-amount">{item.amount} {item.currency || ""}</span> : <span className="ledger-muted">-</span>}
+                  </Table.Td>
+                  <Table.Td>
+                    <span className="ledger-time">{duration ?? "-"}</span>
+                  </Table.Td>
+                  <Table.Td>
+                    <span className="ledger-time">{formatMonthDayTime(item.created_at)}</span>
+                  </Table.Td>
                 </Table.Tr>
               );
             })}
           </Table.Tbody>
         </Table>
       </Table.ScrollContainer>
-    </Card>
+    </section>
   );
 }

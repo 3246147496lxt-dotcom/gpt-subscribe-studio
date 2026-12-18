@@ -21,6 +21,7 @@ import { forgetPurchase, openNonTeamPurchase, readPurchaseIntent } from "../api/
 import { SUCCESS_STATUSES, isSettled } from "../api/history";
 import { subscribeOrderUpdates, type OrderUpdateEvent } from "../api/events";
 import { loadStripe, type StripeCardHandle } from "../card-payment/CardFields";
+import { AdminPageHeader } from "../components/AdminPageHeader";
 import { OrderSummary } from "../components/OrderSummary";
 import { OrderProgress, type CheckoutClock, type ProgressActivity } from "../components/OrderProgress";
 import { getOrderFlow } from "../orderFlow";
@@ -451,7 +452,9 @@ export function OrderNew({ onRecord }: Props) {
     </Group>
   ) : null;
   return (
-    <form onSubmit={submit}>
+    <Stack gap="lg">
+      <AdminPageHeader title="分步调试" />
+      <form onSubmit={submit}>
       <div className={`order-layout${step === 1 && order && payMode === "protocol" ? " order-layout--split" : ""}`}>
         <Paper className="order-main">
           {step === 1 && (!protocolStep || (order?.plan !== "plus" && order?.checkout_url)) && (
@@ -519,13 +522,13 @@ export function OrderNew({ onRecord }: Props) {
                 <Text size="sm">支付方式：由服务端提交卡号。</Text>
               )}
               {plan === "plus" && (
-                <Paper withBorder p="md" radius="md">
+                <div className="ops-inset">
                   <Stack gap="sm">
                     <Group justify="space-between" align="center">
-                      <Text fw={600}>Plus 优惠资格</Text>
+                      <Text fw={600} size="sm">Plus 优惠资格</Text>
                       <Button
                         type="button"
-                        variant="light"
+                        variant="default"
                         size="xs"
                         loading={promoBusy}
                         disabled={busy || !session.trim()}
@@ -546,14 +549,13 @@ export function OrderNew({ onRecord }: Props) {
                           }
                         }}
                       >
-                        检测资格
+                        检测
                       </Button>
                     </Group>
                     {promoError && <Alert color="red">{promoError}</Alert>}
                     {promo?.plus_eligible && promo.campaigns.some((item) => item.key === "plus") && (
                       <Select
                         label="选择活动"
-                        description="创建结账时会提交上游返回的 campaign id。"
                         value={promoCampaignId || null}
                         onChange={(value) => setPromoCampaignId(value ?? "")}
                         data={promo.campaigns
@@ -565,13 +567,10 @@ export function OrderNew({ onRecord }: Props) {
                       />
                     )}
                     {promo && (!promo.plus_eligible || !promo.campaigns.some((item) => item.key === "plus")) && (
-                      <Text size="sm" c="dimmed">当前账号没有 Plus 活动资格，将按正价结账。</Text>
-                    )}
-                    {!promo && !promoError && (
-                      <Text size="xs" c="dimmed">检测会通过服务端配置的代理读取账号活动；不会创建结账。</Text>
+                      <Text size="xs" c="dimmed">无可用活动，将按原价结账。</Text>
                     )}
                   </Stack>
-                </Paper>
+                </div>
               )}
               <Text size="xs" c="dimmed">
                 {plan === "plus"
@@ -711,6 +710,7 @@ export function OrderNew({ onRecord }: Props) {
         </div>
       </div>
       <OrderProgress progress={progress} clock={clock} activity={activity} />
-    </form>
+      </form>
+    </Stack>
   );
 }

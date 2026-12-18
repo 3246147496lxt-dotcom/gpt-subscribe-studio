@@ -490,6 +490,12 @@ def _expected_amount_from_object(payload: Dict[str, Any]) -> Optional[int]:
             found = _as_minor_int(invoice.get(key))
             if found is not None:
                 return found
+    line_group = payload.get("line_item_group")
+    if isinstance(line_group, dict):
+        for key in ("due", "total"):
+            found = _as_minor_int(line_group.get(key))
+            if found is not None:
+                return found
     for key in ("amount_total", "amount_due", "checkout_amount_minor"):
         found = _as_minor_int(payload.get(key))
         if found is not None:
@@ -524,11 +530,17 @@ def _expected_amount_from_object(payload: Dict[str, Any]) -> Optional[int]:
 
 def _stripe_unknown_param(payload: Dict[str, Any]) -> str:
     error = payload.get("error") if isinstance(payload.get("error"), dict) else {}
+    code = str(error.get("code") or "").strip().lower()
+    message = str(error.get("message") or payload.get("message") or "")
+    is_unknown = code == "parameter_unknown" or bool(
+        re.search(r"(?:received\s+)?(?:unknown|unrecognized)\s+parameter", message, re.I)
+    )
+    if not is_unknown:
+        return ""
     param = str(error.get("param") or "").strip()
     if param:
         return param
-    message = str(error.get("message") or payload.get("message") or "")
-    match = re.search(r"unknown parameter[:\s]+['\"]?([A-Za-z0-9_\[\]]+)", message, re.I)
+    match = re.search(r"(?:unknown|unrecognized)\s+parameter[:\s]+['\"]?([A-Za-z0-9_\[\]]+)", message, re.I)
     return match.group(1) if match else ""
 
 

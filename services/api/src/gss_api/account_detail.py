@@ -287,18 +287,19 @@ def _request(client: ChatGPTClient, path: str, params: Optional[dict]):
         logger.info("account_detail_upstream path=%s status=%s", path, status)
         return None, status, response
     payload = _json(response)
-    logger.info("account_detail_upstream path=%s status=%s structure=%s",
-                path, status, json.dumps(_structure(payload), ensure_ascii=False)[:1200])
-    if path == SUBSCRIPTIONS_PATH:
-        for key in ("current_billing_period", "scheduled_billing_period",
-                    "last_active_subscription", "entitlement"):
-            if isinstance(payload.get(key), (dict, list)):
-                logger.info("account_detail_sub key=%s structure=%s", key,
-                            json.dumps(_structure(payload[key]), ensure_ascii=False)[:700])
-    if path == ACCOUNTS_CHECK_PATH and isinstance(payload.get("accounts"), dict):
-        for name, item in list(payload["accounts"].items())[:2]:
-            logger.info("account_detail_account key=%s structure=%s", name,
-                        json.dumps(_structure(item), ensure_ascii=False)[:700])
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug("account_detail_upstream path=%s status=%s structure=%s",
+                     path, status, json.dumps(_structure(payload), ensure_ascii=False)[:1200])
+        if path == SUBSCRIPTIONS_PATH:
+            for key in ("current_billing_period", "scheduled_billing_period",
+                        "last_active_subscription", "entitlement"):
+                if isinstance(payload.get(key), (dict, list)):
+                    logger.debug("account_detail_sub key=%s structure=%s", key,
+                                 json.dumps(_structure(payload[key]), ensure_ascii=False)[:700])
+        if path == ACCOUNTS_CHECK_PATH and isinstance(payload.get("accounts"), dict):
+            for name, item in list(payload["accounts"].items())[:2]:
+                logger.debug("account_detail_account key=%s structure=%s", name,
+                             json.dumps(_structure(item), ensure_ascii=False)[:700])
     if not payload:
         logger.info("account_detail_upstream_empty path=%s", path)
     return payload, status, response
@@ -516,14 +517,17 @@ def _fetch_serial_once(session: str, access_token: str, calls, *,
 
 async def fetch_basic_snapshot(session: str, access_token: str, *, account_id: str,
                                country: str, timeout: float = ORDER_HTTP_TIMEOUT_S) -> Dict[str, Any]:
-    """Fast phase-1 read: accounts/check + subscriptions + payments/transaction-history (~1-2s)."""
+    """Fast phase-1 read: accounts/check + subscriptions only (~1-3s).
+
+    Skips payments/transaction-history when include_invoices=False (handled by
+    fetch_billing_history / fetch_snapshot) and caps per-request timeout so
+    proxy SID rotation stays within caller budgets.
+    """
     proxy = _detail_read_proxy(country)
     account_params = {"account_id": account_id} if account_id else None
-    tx_params = {"limit": "20", **({"account_id": account_id} if account_id else {})}
     calls = (
         ("accounts", ACCOUNTS_CHECK_PATH, {"timezone_offset_min": "0"}),
         ("subscriptions", SUBSCRIPTIONS_PATH, account_params),
-        ("transaction_history", TRANSACTION_HISTORY_PATH, tx_params),
     )
     return await asyncio.to_thread(
         _fetch_serial,
@@ -532,7 +536,7 @@ async def fetch_basic_snapshot(session: str, access_token: str, *, account_id: s
         calls,
         account_id=account_id,
         proxy=proxy,
-        timeout=timeout,
+        timeout=min(float(timeout), 10.0),
         include_invoices=False,
         country=country,
     )
@@ -797,6 +801,35 @@ def _moment(value: Any) -> Optional[datetime]:
 def to_beijing(value: Any) -> Optional[str]:
     moment = _moment(value)
     return moment.astimezone(BEIJING).strftime("%Y/%m/%d %H:%M") if moment else None
+
+
+def _plan_code(value: Any, *, active: bool) -> str:
+    if not active:
+        return "free"
+    key = str(value or "").strip().lower()
+    if not key:
+        return "unknown"
+    if key in {"free", "default", "chatgpt free", "chatgpt default", "chatgptfreeplan"}:
+        return "free"
+    if any(tok in key for tok in ("pro max", "pro_max", "pro-max", "promax", "chatgptpromax")):
+        return "pro_max"
+    if any(tok in key for tok in ("pro lite", "pro_lite", "pro-lite", "prolite", "chatgptprolite", "pro standard", "pro 5x")):
+        return "pro_lite"
+    if key == "pro" or "chatgpt pro" in key or "chatgptpro" in key:
+        return "pro"
+    if key == "plus" or "chatgpt plus" in key or "chatgptplus" in key:
+        return "plus"
+    if key == "go" or "chatgpt go" in key or "chatgptgo" in key:
+        return "go"
+    if key == "team" or "chatgpt team" in key or "chatgptteam" in key:
+        return "team"
+    if key == "business" or "chatgpt business" in key or "chatgptbusiness" in key:
+        return "business"
+    if key == "enterprise" or "chatgpt enterprise" in key or "chatgptenterprise" in key:
+        return "enterprise"
+    if key == "edu" or "chatgpt edu" in key or "chatgptedu" in key:
+        return "edu"
+    return "unknown"
 
 
 def _plan_label(value: Any, *, fallback: str = "") -> str:
@@ -1181,6 +1214,8 @@ def normalize(merged: Dict[str, Any], *, email: str, account_id: str,
         "accountId": account_id or str(_deep(accounts, ("account_id",)) or ""),
         "status": status,
         "planName": plan_name,
+        "planCode": _plan_code(plan_source, active=active),
+        "isFree": not active,
         "startTime": start_time,
         "endTime": to_beijing(end),
         "remainingDays": remaining,
@@ -1360,13 +1395,15 @@ def _request_portal_url(
                 host = (urlsplit(url).hostname or "").lower()
                 logger.info("account_detail_portal path=%s status=%s ok host=%s", path, status, host)
                 return url, path, attempts
-            logger.info(
-                "account_detail_portal path=%s status=%s no_url url_hint=%s structure=%s",
-                path,
-                status,
-                json.dumps(_safe_url_hint(payload), ensure_ascii=False),
-                json.dumps(_structure(payload), ensure_ascii=False)[:700],
-            )
+            logger.info("account_detail_portal path=%s status=%s no_url", path, status)
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    "account_detail_portal path=%s status=%s no_url url_hint=%s structure=%s",
+                    path,
+                    status,
+                    json.dumps(_safe_url_hint(payload), ensure_ascii=False),
+                    json.dumps(_structure(payload), ensure_ascii=False)[:700],
+                )
             break
     return "", "", attempts
 

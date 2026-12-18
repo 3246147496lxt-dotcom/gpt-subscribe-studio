@@ -61,9 +61,7 @@ export function SettlementRegion({ team, value, onChange, disabled }: Props) {
         )}
       </div>
       <p className="settlement-region__description" id={noteId}>
-        {team
-          ? "默认跟随结账地区；修改会影响代理出口和会话重签发地区，不更改账单国家。"
-          : "会影响结算币种、代理出口和会话重签发地区；账单地址固定使用服务端已核验的美国免税地址，不随出口变化。"}
+        {team ? "决定代理出口，不改账单国家。" : "决定结算币种与代理出口；账单地址固定使用美国免税地址，不随出口变化。"}
       </p>
     </div>
   );

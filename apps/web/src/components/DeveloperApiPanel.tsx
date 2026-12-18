@@ -1,7 +1,6 @@
 import {
   ActionIcon,
   Alert,
-  Badge,
   Button,
   Code,
   CopyButton,
@@ -22,12 +21,10 @@ import {
 } from "@mantine/core";
 import {
   IconAlertCircle,
-  IconBook2,
   IconCheck,
   IconCopy,
   IconDotsVertical,
   IconEdit,
-  IconKey,
   IconPlayerPause,
   IconPlayerPlay,
   IconPlus,
@@ -304,26 +301,18 @@ with httpx.Client(base_url=BASE_URL, headers=HEADERS, timeout=30.0) as client:
   }, [origin]);
 
   return (
-    <Stack gap="md">
+    <Stack gap="lg">
       <AdminPageHeader
         title="开发者 API"
-        badge={
-          <Group gap={6} wrap="wrap">
-            <Badge size="sm" variant="light" color="teal">活跃密钥 {stats.activeKeys}</Badge>
-            <Badge size="sm" variant="light" color="blue">API 订单 {stats.totalOrders}</Badge>
-            <Badge size="sm" variant="light" color="indigo">凭证留存 {retentionDays} 天</Badge>
-          </Group>
-        }
-        subtitle="为合作开发者与工作室签发独立 API Key（Bearer 鉴权 + 租户订单隔离 + 限流），支持异步建单、SSE 实时进度、订阅直查与自动关续费。"
         actions={
-          <Group gap="xs">
+          <>
             <SegmentedControl
               size="xs"
               value={subTab}
               onChange={(v) => setSubTab(v as "keys" | "docs")}
               data={[
-                { value: "keys", label: "API 密钥管理" },
-                { value: "docs", label: "快速对接文档" },
+                { value: "keys", label: "密钥" },
+                { value: "docs", label: "文档" },
               ]}
             />
             <Button
@@ -340,92 +329,63 @@ with httpx.Client(base_url=BASE_URL, headers=HEADERS, timeout=30.0) as client:
               leftSection={<IconPlus size={14} />}
               onClick={openCreateModal}
             >
-              新建 API Key
+              新建密钥
             </Button>
-          </Group>
+          </>
         }
       />
 
       {error && (
-        <Alert color="red" radius="md" icon={<IconAlertCircle size={16} />} withCloseButton onClose={() => setError(null)}>
+        <Alert color="red" icon={<IconAlertCircle size={16} />} withCloseButton onClose={() => setError(null)}>
           {error}
         </Alert>
       )}
 
-      {/* KPI 统计条 */}
-      <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="sm">
-        <div className="ops-kpi-card" style={{ cursor: "default" }}>
-          <div className="ops-kpi-top">
-            <div className="ops-kpi-label-wrap">
-              <span className="ops-kpi-icon ops-kpi-icon--blue"><IconKey size={15} /></span>
-              <span className="ops-kpi-title">活跃 API Key</span>
-            </div>
-          </div>
-          <div className="ops-kpi-value">{stats.activeKeys}</div>
-          <div className="ops-kpi-sub">共 {items.length} 个密钥（哈希存储）</div>
+      <div className="ops-metric-strip">
+        <div className="ops-metric-cell">
+          <span className="ops-metric-label">活跃密钥</span>
+          <span className="ops-metric-value">{stats.activeKeys}</span>
+          <span className="ops-metric-foot">共 {items.length} 个</span>
         </div>
-        <div className="ops-kpi-card" style={{ cursor: "default" }}>
-          <div className="ops-kpi-top">
-            <div className="ops-kpi-label-wrap">
-              <span className="ops-kpi-icon ops-kpi-icon--indigo"><IconBook2 size={15} /></span>
-              <span className="ops-kpi-title">累计 API 订单</span>
-            </div>
-          </div>
-          <div className="ops-kpi-value">{stats.totalOrders}</div>
-          <div className="ops-kpi-sub">通过 /api/v1/recharges 提交</div>
+        <div className="ops-metric-cell">
+          <span className="ops-metric-label">累计订单</span>
+          <span className="ops-metric-value">{stats.totalOrders}</span>
+          <span className="ops-metric-foot">API 提交</span>
         </div>
-        <div className="ops-kpi-card" style={{ cursor: "default" }}>
-          <div className="ops-kpi-top">
-            <div className="ops-kpi-label-wrap">
-              <span className="ops-kpi-icon ops-kpi-icon--teal"><IconCheck size={15} /></span>
-              <span className="ops-kpi-title">成功交付</span>
-            </div>
-          </div>
-          <div className="ops-kpi-value">{stats.succeededOrders}</div>
-          <div className="ops-kpi-sub">可按成功单量与合作方结算</div>
+        <div className="ops-metric-cell">
+          <span className="ops-metric-label">成功交付</span>
+          <span className="ops-metric-value ops-metric-value--ok">{stats.succeededOrders}</span>
+          <span className="ops-metric-foot">可结算单量</span>
         </div>
-        <div className="ops-kpi-card" style={{ cursor: "default" }}>
-          <div className="ops-kpi-top">
-            <div className="ops-kpi-label-wrap">
-              <span className="ops-kpi-icon ops-kpi-icon--amber"><IconAlertCircle size={15} /></span>
-              <span className="ops-kpi-title">进行中 / 待核对</span>
-            </div>
-          </div>
-          <div className="ops-kpi-value">{stats.pendingOrders}</div>
-          <div className="ops-kpi-sub">全部订单凭证加密留存 {retentionDays} 天</div>
+        <div className="ops-metric-cell">
+          <span className="ops-metric-label">进行中 / 待核对</span>
+          <span className="ops-metric-value">{stats.pendingOrders}</span>
+          <span className="ops-metric-foot">凭证留存 {retentionDays} 天</span>
         </div>
-      </SimpleGrid>
+      </div>
 
       {subTab === "keys" ? (
-        <section className="ops-panel" style={{ padding: 0, overflow: "hidden" }}>
-          <div style={{ padding: "14px 16px 10px", borderBottom: "1px solid var(--studio-line)" }}>
-            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-              <div>
-                <Text fw={650} size="sm">API 密钥列表</Text>
-                <Text size="xs" c="dimmed">
-                  数据库仅保存密钥 SHA-256 哈希，明文仅在创建或轮换时展示一次；停用或吊销立即生效。
-                </Text>
-              </div>
-              <Code fz={12}>{origin}/api/v1</Code>
-            </Group>
+        <section className="ops-panel ops-panel--flush">
+          <div className="ops-panel-head">
+            <h3 className="ops-panel-title">密钥列表</h3>
+            <Code fz={12}>{origin}/api/v1</Code>
           </div>
 
           {loading && items.length === 0 ? (
             <Stack gap="xs" p="md">
-              <Skeleton height={34} radius="sm" />
-              <Skeleton height={34} radius="sm" />
+              <Skeleton height={32} radius="sm" />
+              <Skeleton height={32} radius="sm" />
             </Stack>
           ) : items.length === 0 ? (
             <Stack align="center" gap="xs" py="xl" px="md">
-              <Text size="sm" fw={600}>暂未创建任何开发者 API Key</Text>
-              <Text size="xs" c="dimmed">点击右上角「新建 API Key」即可生成密钥并交付给接入方调用。</Text>
+              <Text size="sm" c="dimmed">暂无 API 密钥</Text>
               <Button size="xs" mt={4} leftSection={<IconPlus size={14} />} onClick={openCreateModal}>
-                立即创建首个 API Key
+                新建密钥
               </Button>
             </Stack>
           ) : (
             <div style={{ overflowX: "auto" }}>
-              <Table className="ledger-table" verticalSpacing="sm" horizontalSpacing="md" highlightOnHover>
+              <Table className="ledger-clean-table" highlightOnHover={false}>
                 <Table.Thead>
                   <Table.Tr>
                     <Table.Th>名称 / 备注</Table.Th>
@@ -586,25 +546,25 @@ with httpx.Client(base_url=BASE_URL, headers=HEADERS, timeout=30.0) as client:
                 </CopyButton>
               </Group>
 
-              <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
-                <div className="order-kpi-card">
-                  <span className="order-kpi-label">鉴权请求头</span>
-                  <Code mt={4} fz={12}>Authorization: Bearer gss_live_...</Code>
-                  <span className="order-kpi-sub">同时兼容 X-API-Key 请求头</span>
+              <div className="ops-metric-strip ops-metric-strip--3 ops-metric-strip--inset">
+                <div className="ops-metric-cell">
+                  <span className="ops-metric-label">鉴权</span>
+                  <Code fz={11.5}>Authorization: Bearer gss_live_...</Code>
+                  <span className="ops-metric-foot">兼容 X-API-Key</span>
                 </div>
-                <div className="order-kpi-card">
-                  <span className="order-kpi-label">下单幂等键（必填）</span>
-                  <Code mt={4} fz={12}>Idempotency-Key: &lt;唯一单号&gt;</Code>
-                  <span className="order-kpi-sub">按 API Key 隔离，重试须复用同一键</span>
+                <div className="ops-metric-cell">
+                  <span className="ops-metric-label">幂等键（必填）</span>
+                  <Code fz={11.5}>Idempotency-Key: &lt;单号&gt;</Code>
+                  <span className="ops-metric-foot">重试请复用同一键</span>
                 </div>
-                <div className="order-kpi-card">
-                  <span className="order-kpi-label">支持套餐代码</span>
-                  <Code mt={4} fz={12}>go / plus / pro100 / pro200 / pro500</Code>
-                  <span className="order-kpi-sub">兼容 pro_lite / pro / pro_max</span>
+                <div className="ops-metric-cell">
+                  <span className="ops-metric-label">套餐代码</span>
+                  <Code fz={11.5}>go / plus / pro100 / pro200 / pro500</Code>
+                  <span className="ops-metric-foot">兼容 pro_lite / pro / pro_max</span>
                 </div>
-              </SimpleGrid>
+              </div>
 
-              <Table withTableBorder verticalSpacing="xs" fz="xs">
+              <Table className="ledger-clean-table" highlightOnHover={false}>
                 <Table.Thead>
                   <Table.Tr>
                     <Table.Th>方法与路径</Table.Th>
@@ -766,7 +726,7 @@ with httpx.Client(base_url=BASE_URL, headers=HEADERS, timeout=30.0) as client:
             <Alert color="orange" radius="md" icon={<IconAlertCircle size={16} />} title="此明文密钥仅展示这一次">
               {mintedSecret.warning}
             </Alert>
-            <div className="order-detail-section" style={{ padding: 14 }}>
+            <div className="ops-inset">
               <Text size="xs" c="dimmed" mb={6}>
                 密钥名称：{mintedSecret.key.name}（ID: {mintedSecret.key.id}）
               </Text>

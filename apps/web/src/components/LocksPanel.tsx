@@ -1,6 +1,5 @@
 import {
   Alert,
-  Badge,
   Button,
   Checkbox,
   Code,
@@ -16,10 +15,8 @@ import {
   Tooltip,
 } from "@mantine/core";
 import {
-  IconActivity,
   IconCheck,
   IconLockOpen,
-  IconReceipt,
   IconRefresh,
   IconShieldCheck,
 } from "@tabler/icons-react";
@@ -265,28 +262,26 @@ export function LocksPanel({
   const visibleHeldCount = (locksPage?.items ?? []).filter((item) => item.state === "held").length;
 
   return (
-    <Stack gap="md">
+    <Stack gap="lg">
       <AdminPageHeader
         title="资金对账"
         badge={
           <span className={`ops-live-pill ${heldCount > 0 ? "ops-live-pill--error" : "ops-live-pill--ok"}`}>
             <span className="ops-pulse-dot" aria-hidden="true" />
-            {heldCount > 0 ? `${heldCount} 个活跃资金锁` : "当前无活跃锁"}
+            {heldCount > 0 ? `${heldCount} 个锁定中` : "无锁定"}
           </span>
         }
-        subtitle="自动对账器按阶梯退避只读复核待交付与未知订单，绝不重复扣款；可直接在列表查看关联订单详情并核对解锁。"
         actions={
           <>
             {visibleHeldCount > 0 && (
               <Button
                 size="xs"
                 variant="light"
-                color="blue"
                 leftSection={<IconShieldCheck size={14} />}
                 loading={batchReconciling !== null}
                 onClick={() => void handleBatchReconcileHeld()}
               >
-                {batchReconciling ? `批量对账 ${batchReconciling}` : `批量只读对账 (${visibleHeldCount})`}
+                {batchReconciling ? `核对中 ${batchReconciling}` : `全部核对 (${visibleHeldCount})`}
               </Button>
             )}
             <Button
@@ -302,112 +297,90 @@ export function LocksPanel({
         }
       />
 
-      {/* 4 格紧凑 KPI 卡片 */}
-      <div className="ops-kpi-grid">
-        <div className={`ops-kpi-card ops-kpi-static ${heldCount > 0 ? "ops-kpi-card--danger" : ""}`}>
-          <div className="ops-kpi-top">
-            <span className="ops-kpi-label-wrap">
-              <span className={`ops-kpi-icon ${heldCount > 0 ? "ops-kpi-icon--red" : "ops-kpi-icon--emerald"}`}>
-                <IconLockOpen size={16} />
-              </span>
-              <span className="ops-kpi-title">活跃资金锁</span>
+      <div className="ops-metric-strip">
+        <div className={`ops-metric-cell ${heldCount > 0 ? "ops-metric-cell--danger" : ""}`}>
+          <div className="ops-metric-head">
+            <span className="ops-metric-label">锁定中</span>
+            <span className={`ops-metric-tag ${heldCount > 0 ? "ops-metric-tag--danger" : "ops-metric-tag--ok"}`}>
+              {heldCount > 0 ? "需核对" : "正常"}
             </span>
-            <Badge size="xs" color={heldCount > 0 ? "red" : "green"} variant="light">
-              {heldCount > 0 ? "需人工核对" : "安全"}
-            </Badge>
           </div>
           {!locksPage ? (
-            <Skeleton height={26} width="40%" radius="sm" />
+            <Skeleton height={26} width="35%" radius="sm" />
           ) : (
-            <div className="ops-kpi-main">
-              <span className={`ops-kpi-value ${heldCount > 0 ? "ops-kpi-value--danger" : "ops-kpi-value--ok"}`}>
+            <div className="ops-metric-main">
+              <span className={`ops-metric-value ${heldCount > 0 ? "ops-metric-value--danger" : ""}`}>
                 {heldCount}
               </span>
-              <span className="ops-kpi-unit">个锁定中</span>
             </div>
           )}
-          <div className="ops-kpi-foot">
-            <span>人工解锁 {counts.released ?? 0} · 历史核销 {counts.resolved ?? 0}</span>
+          <div className="ops-metric-foot">
+            <span>已解锁 {counts.released ?? 0} · 已核销 {counts.resolved ?? 0}</span>
           </div>
         </div>
 
-        <div className="ops-kpi-card ops-kpi-static">
-          <div className="ops-kpi-top">
-            <span className="ops-kpi-label-wrap">
-              <span className="ops-kpi-icon ops-kpi-icon--blue"><IconActivity size={16} /></span>
-              <span className="ops-kpi-title">自动对账器</span>
+        <div className="ops-metric-cell">
+          <div className="ops-metric-head">
+            <span className="ops-metric-label">对账间隔</span>
+            <span className={`ops-metric-tag ${reconciler?.running ? "ops-metric-tag--ok" : ""}`}>
+              {reconciler?.running ? "运行中" : reconciler?.enabled ? "就绪" : "已停用"}
             </span>
-            <Badge size="xs" color={reconciler?.running ? "green" : reconciler?.enabled ? "blue" : "gray"} variant="light">
-              {reconciler?.running ? "运行中" : reconciler?.enabled ? "就绪" : "已禁用"}
-            </Badge>
-          </div>
-          {!reconciler ? (
-            <Skeleton height={26} width="55%" radius="sm" />
-          ) : (
-            <div className="ops-kpi-main">
-              <span className="ops-kpi-value" style={{ fontSize: 22 }}>{reconciler.interval_s}s</span>
-              <span className="ops-kpi-unit">轮询周期</span>
-            </div>
-          )}
-          <div className="ops-kpi-foot">
-            <span>{reconciler ? `单笔上限 ${reconciler.max_attempts} 次 · 已跑 ${reconciler.total_runs} 轮` : "检测中…"}</span>
-          </div>
-        </div>
-
-        <div className="ops-kpi-card ops-kpi-static">
-          <div className="ops-kpi-top">
-            <span className="ops-kpi-label-wrap">
-              <span className="ops-kpi-icon ops-kpi-icon--indigo"><IconReceipt size={16} /></span>
-              <span className="ops-kpi-title">待对账候选</span>
-            </span>
-            <Badge size="xs" color="cyan" variant="light">纯只读</Badge>
           </div>
           {!reconciler ? (
             <Skeleton height={26} width="45%" radius="sm" />
           ) : (
-            <div className="ops-kpi-main">
-              <span className="ops-kpi-value" style={{ fontSize: 22 }}>{reconciler.pending_candidates}</span>
-              <span className="ops-kpi-unit">单</span>
+            <div className="ops-metric-main">
+              <span className="ops-metric-value ops-metric-value--md">{reconciler.interval_s}s</span>
             </div>
           )}
-          <div className="ops-kpi-foot">
-            <span>包含待交付与 unknown 订单</span>
+          <div className="ops-metric-foot">
+            <span>{reconciler ? `上限 ${reconciler.max_attempts} 次 · 已跑 ${reconciler.total_runs} 轮` : "读取中…"}</span>
           </div>
         </div>
 
-        <div className="ops-kpi-card ops-kpi-static">
-          <div className="ops-kpi-top">
-            <span className="ops-kpi-label-wrap">
-              <span className="ops-kpi-icon ops-kpi-icon--teal"><IconShieldCheck size={16} /></span>
-              <span className="ops-kpi-title">自动收敛核销</span>
-            </span>
-            <Badge size="xs" color="teal" variant="light">累计</Badge>
+        <div className="ops-metric-cell">
+          <div className="ops-metric-head">
+            <span className="ops-metric-label">待核对</span>
           </div>
           {!reconciler ? (
-            <Skeleton height={26} width="45%" radius="sm" />
+            <Skeleton height={26} width="35%" radius="sm" />
           ) : (
-            <div className="ops-kpi-main">
-              <span className="ops-kpi-value" style={{ fontSize: 22 }}>{reconciler.resolved_count}</span>
-              <span className="ops-kpi-unit">单</span>
+            <div className="ops-metric-main">
+              <span className="ops-metric-value ops-metric-value--md">{reconciler.pending_candidates}</span>
+              <span className="ops-metric-unit">单</span>
             </div>
           )}
-          <div className="ops-kpi-foot">
-            <span>
-              {reconciler?.last_run_at ? `最近扫描 ${formatMonthDayTime(reconciler.last_run_at)}` : "等待下次自动扫描"}
-            </span>
+          <div className="ops-metric-foot">
+            <span>待交付与待核对订单</span>
+          </div>
+        </div>
+
+        <div className="ops-metric-cell">
+          <div className="ops-metric-head">
+            <span className="ops-metric-label">已自动解决</span>
+          </div>
+          {!reconciler ? (
+            <Skeleton height={26} width="35%" radius="sm" />
+          ) : (
+            <div className="ops-metric-main">
+              <span className="ops-metric-value ops-metric-value--md">{reconciler.resolved_count}</span>
+              <span className="ops-metric-unit">单</span>
+            </div>
+          )}
+          <div className="ops-metric-foot">
+            <span>{reconciler?.last_run_at ? `上次 ${formatMonthDayTime(reconciler.last_run_at)}` : "等待扫描"}</span>
           </div>
         </div>
       </div>
 
       {notice && (
-        <Alert color="teal" radius="md" icon={<IconCheck size={16} />} title="处理结果" withCloseButton onClose={() => setNotice(null)}>
+        <Alert color="teal" icon={<IconCheck size={16} />} withCloseButton onClose={() => setNotice(null)}>
           {notice}
         </Alert>
       )}
-      {error && <Alert color="red" radius="md" title="操作失败" withCloseButton onClose={() => setError(null)}>{error}</Alert>}
+      {error && <Alert color="red" withCloseButton onClose={() => setError(null)}>{error}</Alert>}
 
-      {/* 资金锁列表面板 */}
-      <section className="ops-panel">
+      <section className="ops-panel ops-panel--flush">
         <div className="ops-panel-head">
           <SegmentedControl
             size="xs"
@@ -415,31 +388,29 @@ export function LocksPanel({
             onChange={setStateFilter}
             data={[
               { label: `锁定中 (${counts.held ?? 0})`, value: "held" },
-              { label: `已对账核销 (${counts.resolved ?? 0})`, value: "resolved" },
-              { label: `人工已解锁 (${counts.released ?? 0})`, value: "released" },
+              { label: `已核销 (${counts.resolved ?? 0})`, value: "resolved" },
+              { label: `已解锁 (${counts.released ?? 0})`, value: "released" },
               { label: "全部", value: "all" },
             ]}
           />
-          <span className="ops-panel-sub">
-            共 {locksPage?.items.length ?? 0} 条记录 · 点击关联订单可直接审阅详情
-          </span>
+          <span className="ops-panel-sub">共 {locksPage?.items.length ?? 0} 条</span>
         </div>
 
         {!locksPage || locksPage.items.length === 0 ? (
           <Text c="dimmed" size="sm" ta="center" py="xl">
-            {loading ? "正在加载资金锁记录…" : "当前筛选状态下没有资金锁记录。"}
+            {loading ? "加载中…" : "暂无记录"}
           </Text>
         ) : (
-          <Table.ScrollContainer minWidth={840}>
+          <Table.ScrollContainer minWidth={820}>
             <Table className="ledger-clean-table" highlightOnHover={false}>
               <Table.Thead>
                 <Table.Tr>
                   <Table.Th>状态</Table.Th>
-                  <Table.Th>账号指纹</Table.Th>
-                  <Table.Th>关联订单</Table.Th>
+                  <Table.Th>账号</Table.Th>
+                  <Table.Th>订单</Table.Th>
                   <Table.Th>金额</Table.Th>
                   <Table.Th>原因 / 备注</Table.Th>
-                  <Table.Th>锁定时间</Table.Th>
+                  <Table.Th>时间</Table.Th>
                   <Table.Th style={{ textAlign: "right" }}>操作</Table.Th>
                 </Table.Tr>
               </Table.Thead>
@@ -475,26 +446,27 @@ export function LocksPanel({
                           <Text size="xs" lineClamp={1} title={item.reason}>{item.reason}</Text>
                           {item.release_note && (
                             <Text size="xs" c="dimmed" lineClamp={1} title={item.release_note}>
-                              备注：{item.release_note}{item.released_by ? ` (${item.released_by})` : ""}
+                              {item.release_note}{item.released_by ? ` (${item.released_by})` : ""}
                             </Text>
                           )}
                         </Stack>
                       </Table.Td>
                       <Table.Td>
-                        <Tooltip label={fullCreated} openDelay={250} withArrow>
+                        <Tooltip label={fullCreated}>
                           <span className="ledger-time">{formatMonthDayTime(item.created_at)}</span>
                         </Tooltip>
                       </Table.Td>
                       <Table.Td>
-                        <Group gap={6} justify="flex-end" wrap="nowrap">
+                        <Group gap={4} justify="flex-end" wrap="nowrap">
                           {item.order_id && (
                             <Button
                               size="compact-xs"
                               variant="subtle"
+                              color="gray"
                               loading={inspectBusyOrderId === item.order_id}
                               onClick={() => void openLinkedOrder(item.order_id!)}
                             >
-                              订单详情
+                              详情
                             </Button>
                           )}
                           {item.state === "held" ? (
@@ -502,17 +474,15 @@ export function LocksPanel({
                               <Button
                                 size="compact-xs"
                                 variant="light"
-                                color="blue"
-                                leftSection={<IconShieldCheck size={13} />}
                                 loading={busyLockId === item.id}
                                 disabled={batchReconciling !== null}
                                 onClick={() => void handleReconcile(item.id)}
                               >
-                                只读对账
+                                核对
                               </Button>
                               <Button
                                 size="compact-xs"
-                                variant="light"
+                                variant="subtle"
                                 color="red"
                                 leftSection={<IconLockOpen size={13} />}
                                 disabled={batchReconciling !== null}
@@ -522,12 +492,12 @@ export function LocksPanel({
                                   setReleaseNote("");
                                 }}
                               >
-                                核对解锁
+                                解锁
                               </Button>
                             </>
                           ) : (
                             <span className="ledger-muted">
-                              {item.released_at ? `已处理 ${formatMonthDayTime(item.released_at)}` : "已归档"}
+                              {item.released_at ? formatMonthDayTime(item.released_at) : "已归档"}
                             </span>
                           )}
                         </Group>
@@ -541,40 +511,40 @@ export function LocksPanel({
         )}
       </section>
 
-      <Modal opened={releaseTarget !== null} onClose={() => setReleaseTarget(null)} title="人工核对后解锁资金锁" radius="lg" centered>
+      <Modal opened={releaseTarget !== null} onClose={() => setReleaseTarget(null)} title="解锁资金锁">
         {releaseTarget && (
           <Stack gap="sm">
-            <Alert color="orange" title="防重复扣款安全确认">
-              解锁仅允许发起新单，不会恢复原支付。若本地已确认原订单扣款成功，系统将自动拒绝解锁。
+            <Alert color="orange">
+              解锁后仅允许重新下单，不会恢复原支付。若原单已扣款，系统会自动拦截。
             </Alert>
             <Group gap="md" wrap="wrap">
-              <Group gap={4}><Text size="xs">锁 ID：</Text><CopyIdBadge value={releaseTarget.id} prefixLength={14} /></Group>
+              <Group gap={4}><Text size="xs" c="dimmed">锁</Text><CopyIdBadge value={releaseTarget.id} prefixLength={14} /></Group>
               <Group gap={4}>
-                <Text size="xs">订单：</Text>
+                <Text size="xs" c="dimmed">订单</Text>
                 {releaseTarget.order_id ? <CopyIdBadge value={releaseTarget.order_id} prefixLength={14} /> : <Text size="xs">-</Text>}
               </Group>
             </Group>
             <Checkbox
               checked={releaseConfirmed}
               onChange={(e) => setReleaseConfirmed(e.currentTarget.checked)}
-              label="我已核对银行或 Stripe 账单，明确确认本笔订单没有扣款"
+              label="我已核对银行或 Stripe 账单，确认本笔未扣款"
             />
             <TextInput
-              label="操作员标识"
+              label="操作员"
               value={releaseOperator}
               onChange={(e) => setReleaseOperator(e.currentTarget.value)}
-              placeholder="例如：ops-alice"
             />
             <Textarea
-              label="核对备注（必填，将写入审计日志）"
-              placeholder="例如：已核对银行流水与 Stripe 后台，确认无扣款"
+              label="核对备注"
+              placeholder="例如：已核对账单，确认无扣款"
               value={releaseNote}
               onChange={(e) => setReleaseNote(e.currentTarget.value)}
               minRows={3}
             />
-            <Group justify="flex-end">
-              <Button variant="default" onClick={() => setReleaseTarget(null)} disabled={releaseBusy}>取消</Button>
+            <Group justify="flex-end" pt={4}>
+              <Button size="xs" variant="default" onClick={() => setReleaseTarget(null)} disabled={releaseBusy}>取消</Button>
               <Button
+                size="xs"
                 color="red"
                 loading={releaseBusy}
                 disabled={!releaseConfirmed || !releaseNote.trim()}

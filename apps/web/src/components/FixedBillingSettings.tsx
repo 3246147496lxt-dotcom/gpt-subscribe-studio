@@ -1,25 +1,19 @@
 import {
   Alert,
-  Badge,
   Button,
-  Card,
   Code,
-  Divider,
   Group,
   Select,
   SimpleGrid,
   Stack,
   Text,
   TextInput,
-  Title,
 } from "@mantine/core";
 import {
   IconAlertTriangle,
   IconCheck,
   IconDeviceFloppy,
-  IconMapPin,
   IconRefresh,
-  IconSparkles,
   IconTrash,
 } from "@tabler/icons-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -32,6 +26,7 @@ import {
   type FixedBillingSettings as FixedBillingSnapshot,
   type FixedBillingSource,
 } from "../api/fixedBilling";
+import { AdminPageHeader } from "./AdminPageHeader";
 
 const FALLBACK_STATES = [
   { value: "OR", label: "Oregon (OR · 俄勒冈州)" },
@@ -133,7 +128,7 @@ export function FixedBillingSettings({ onNavigate }: { onNavigate?: (tab: string
       country: "US",
     });
     setError(null);
-    setNotice("已填入美国俄勒冈州（OR）免税示例地址，请按需修改后点击「保存并生效」。");
+    setNotice("已填入示例地址，保存后生效。");
   }
 
   async function handleSave() {
@@ -147,7 +142,7 @@ export function FixedBillingSettings({ onNavigate }: { onNavigate?: (tab: string
       country: "US",
     };
     if (!payload.name || !payload.email || !payload.line1 || !payload.city || !payload.state || !payload.postal_code) {
-      setError("请完整填写付款方姓名、账单邮箱、街道地址、城市、免税州与邮编。");
+      setError("请填写完整账单信息。");
       setNotice(null);
       return;
     }
@@ -158,11 +153,9 @@ export function FixedBillingSettings({ onNavigate }: { onNavigate?: (tab: string
     try {
       const data = await saveFixedBillingSettings(payload);
       syncSnapshot(data);
-      setNotice(
-        `美国固定免税账单已保存并立即生效（写入 ${data.storage_label}，权限 0600，核验指纹 ${data.verification_id || "-"}）。`,
-      );
+      setNotice("固定账单已保存。");
     } catch (exc) {
-      setError(exc instanceof Error ? exc.message : "保存固定账单失败");
+      setError(exc instanceof Error ? exc.message : "保存失败");
     } finally {
       setSaving(false);
     }
@@ -175,95 +168,102 @@ export function FixedBillingSettings({ onNavigate }: { onNavigate?: (tab: string
     try {
       const data = await deleteFixedBillingSettings();
       syncSnapshot(data);
-      setNotice("已清除已保存的固定免税账单文件。未配置有效账单前，真实下单与前置体检将被安全拦截。");
+      setNotice("已清除固定账单。");
     } catch (exc) {
-      setError(exc instanceof Error ? exc.message : "清除固定账单失败");
+      setError(exc instanceof Error ? exc.message : "清除失败");
     } finally {
       setDeleting(false);
     }
   }
 
   const sourceInfo = SOURCE_META[snapshot?.source ?? "none"] ?? SOURCE_META.none;
-  const statusBadge = snapshot?.valid
-    ? { color: "green", label: `已就绪 · 美国免税州 (${snapshot.address?.state || "US"})` }
+  const statusTone = snapshot?.valid ? "ok" : snapshot?.configured ? "error" : "warn";
+  const statusLabel = snapshot?.valid
+    ? `已就绪 · US ${snapshot.address?.state || ""}`.trim()
     : snapshot?.configured
-      ? { color: "red", label: "配置异常（已安全拦截）" }
-      : { color: "orange", label: "未配置" };
+      ? "配置异常"
+      : "未配置";
 
   return (
     <Stack gap="lg">
-      <Card withBorder radius="lg" p="lg" className="workspace-panel">
+      <AdminPageHeader
+        title="固定账单"
+        badge={
+          <span className={`ops-live-pill ops-live-pill--${statusTone}`}>
+            <span className="ops-pulse-dot" aria-hidden="true" />
+            {statusLabel}
+          </span>
+        }
+        subtitle="所有个人套餐共用此美国免税地址，出口地区仍可按单切换。"
+        actions={
+          <Button
+            size="xs"
+            variant="default"
+            leftSection={<IconRefresh size={14} />}
+            loading={loading}
+            onClick={() => void load()}
+          >
+            刷新
+          </Button>
+        }
+      />
+
+      {snapshot?.error && (
+        <Alert color="red" icon={<IconAlertTriangle size={16} />}>
+          {snapshot.error}
+        </Alert>
+      )}
+
+      {snapshot && !snapshot.configured && !snapshot.error && (
+        <Alert color="yellow" icon={<IconAlertTriangle size={16} />}>
+          未配置有效账单前无法发起新结账。
+        </Alert>
+      )}
+
+      {notice && (
+        <Alert color="teal" icon={<IconCheck size={16} />} withCloseButton onClose={() => setNotice(null)}>
+          {notice}
+        </Alert>
+      )}
+      {error && (
+        <Alert color="red" withCloseButton onClose={() => setError(null)}>
+          {error}
+        </Alert>
+      )}
+
+      <section className="ops-panel">
         <Stack gap="md">
-          <Group justify="space-between" align="flex-start" wrap="wrap">
-            <div>
-              <Group gap="xs" align="center">
-                <Title order={2}>美国固定免税账单</Title>
-                <Badge color={statusBadge.color} variant="light">
-                  {statusBadge.label}
-                </Badge>
-                <Badge color={sourceInfo.color} variant="outline" size="sm">
-                  {sourceInfo.label}
-                </Badge>
-              </Group>
-              <Text c="dimmed" size="sm" mt={6}>
-                所有非 Team 订单（Plus / Go / Pro 家族）统一共用这一份美国免税州账单地址；代理出口与结算币种仍可按订单自由切换。保存后以 <Code>0600</Code> 权限原子落盘并即时生效，无需重启服务。
-              </Text>
-            </div>
-            <Button
-              size="xs"
-              variant="subtle"
-              leftSection={<IconRefresh size={14} />}
-              loading={loading}
-              onClick={() => void load()}
-            >
-              刷新
-            </Button>
-          </Group>
-
-          {snapshot?.error && (
-            <Alert color="red" icon={<IconAlertTriangle size={16} />} title="当前账单配置异常">
-              {snapshot.error}
-            </Alert>
-          )}
-
-          {snapshot && !snapshot.configured && !snapshot.error && (
-            <Alert color="yellow" icon={<IconAlertTriangle size={16} />} title="尚未配置固定免税账单">
-              真实模式下未配置固定账单时，系统会出于合规与风控安全直接拦截新结账（<Code>BILLING_PROFILE_UNAVAILABLE</Code>）。请填写下方美国免税州地址并保存。
-            </Alert>
-          )}
-
           <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
             <TextInput
-              label="付款方姓名（Name）"
-              placeholder="例如：Daniel Mercer"
+              label="姓名"
+              placeholder="Daniel Mercer"
               required
               value={form.name}
               onChange={(e) => updateField("name", e.currentTarget.value)}
             />
             <TextInput
-              label="账单邮箱（Email）"
-              placeholder="例如：billing@example.com"
+              label="邮箱"
+              placeholder="billing@example.com"
               required
               value={form.email}
               onChange={(e) => updateField("email", e.currentTarget.value)}
             />
             <TextInput
-              label="街道地址（Line 1）"
-              placeholder="例如：1425 SW Morrison Street"
+              label="街道地址"
+              placeholder="1425 SW Morrison Street"
               required
               value={form.line1}
               onChange={(e) => updateField("line1", e.currentTarget.value)}
             />
             <TextInput
-              label="城市（City）"
-              placeholder="例如：Portland"
+              label="城市"
+              placeholder="Portland"
               required
               value={form.city}
               onChange={(e) => updateField("city", e.currentTarget.value)}
             />
             <Select
-              label="美国免税州（State）"
-              description="仅允许美国 5 个无州级销售税的免税州"
+              label="免税州"
               required
               allowDeselect={false}
               data={stateOptions}
@@ -271,111 +271,88 @@ export function FixedBillingSettings({ onNavigate }: { onNavigate?: (tab: string
               onChange={(val) => updateField("state", val || "OR")}
             />
             <TextInput
-              label="邮政编码（Postal Code / ZIP）"
-              placeholder="例如：97205"
+              label="邮编"
+              placeholder="97205"
               required
               value={form.postal_code}
               onChange={(e) => updateField("postal_code", e.currentTarget.value)}
             />
-          </SimpleGrid>
-
-          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-            <TextInput
-              label="账单国家（Country）"
-              value="US · 美国（固定不可更改）"
-              readOnly
-              disabled
-            />
+            <TextInput label="国家" value="美国 (US)" readOnly disabled />
             <Stack gap={4} justify="flex-end">
-              <Text size="sm" fw={500}>出口与账单解耦模式</Text>
+              <Text size="xs" c="dimmed">出口匹配</Text>
               <Group gap="xs" wrap="wrap">
-                <Badge
-                  color={snapshot?.strict_exit_match ? "orange" : "teal"}
-                  variant="light"
-                >
-                  {snapshot?.strict_exit_match
-                    ? "严格模式：出口必须为 US"
-                    : "自由出口：任意出口国 + 固定 US 免税账单"}
-                </Badge>
+                <Text size="sm" fw={500}>
+                  {snapshot?.strict_exit_match ? "出口必须为美国" : "出口可自由选择"}
+                </Text>
                 {onNavigate && (
-                  <Button
-                    size="compact-xs"
-                    variant="subtle"
-                    onClick={() => onNavigate("flags")}
-                  >
-                    在策略开关中调整
+                  <Button size="compact-xs" variant="subtle" onClick={() => onNavigate("flags")}>
+                    修改
                   </Button>
                 )}
               </Group>
             </Stack>
           </SimpleGrid>
 
-          <Group justify="space-between" align="center" wrap="wrap" pt={4}>
+          <Group justify="space-between" align="center" wrap="wrap" pt="xs">
             <Group gap="xs">
               <Button
-                variant="light"
-                size="sm"
-                leftSection={<IconSparkles size={15} />}
+                variant="default"
+                size="xs"
                 disabled={saving || deleting}
                 onClick={handleFillSample}
               >
-                填入俄勒冈示例地址
+                填入示例
               </Button>
               {snapshot?.can_delete && (
                 <Button
                   variant="subtle"
                   color="red"
-                  size="sm"
-                  leftSection={<IconTrash size={15} />}
+                  size="xs"
+                  leftSection={<IconTrash size={14} />}
                   loading={deleting}
                   disabled={saving || deleting}
                   onClick={() => void handleDelete()}
                 >
-                  清空已保存账单
+                  清空
                 </Button>
               )}
             </Group>
             <Button
-              leftSection={<IconDeviceFloppy size={15} />}
+              size="xs"
+              leftSection={<IconDeviceFloppy size={14} />}
               loading={saving}
               disabled={saving || deleting}
               onClick={() => void handleSave()}
             >
-              保存并生效
+              保存
             </Button>
           </Group>
 
-          {notice && <Alert color="green" icon={<IconCheck size={16} />}>{notice}</Alert>}
-          {error && <Alert color="red" title="校验或保存失败">{error}</Alert>}
+          <details className="ops-disclosure">
+            <summary>存储与核验信息</summary>
+            <div className="ops-disclosure-body">
+              <div className="order-detail-kv-grid">
+                <div className="order-detail-kv">
+                  <span className="order-detail-k">来源</span>
+                  <span className="order-detail-v">{sourceInfo.label}</span>
+                </div>
+                <div className="order-detail-kv">
+                  <span className="order-detail-k">更新时间</span>
+                  <span className="order-detail-v">{formatTimestamp(snapshot?.updated_at)}</span>
+                </div>
+                <div className="order-detail-kv">
+                  <span className="order-detail-k">文件</span>
+                  <span className="order-detail-v"><Code>{snapshot?.storage_label || "-"}</Code></span>
+                </div>
+                <div className="order-detail-kv">
+                  <span className="order-detail-k">核验指纹</span>
+                  <span className="order-detail-v"><Code>{snapshot?.verification_id || "-"}</Code></span>
+                </div>
+              </div>
+            </div>
+          </details>
         </Stack>
-      </Card>
-
-      <Card withBorder radius="lg" p="lg" className="workspace-panel">
-        <Stack gap="sm">
-          <Group gap="xs">
-            <IconMapPin size={18} />
-            <Title order={4}>当前生效口径与审计摘要</Title>
-          </Group>
-          <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
-            <div>
-              <Text size="xs" c="dimmed">存储位置</Text>
-              <Code mt={4}>{snapshot?.storage_label || "config/fixed-billing.json"}</Code>
-            </div>
-            <div>
-              <Text size="xs" c="dimmed">核验指纹（SHA-256 前 16 位）</Text>
-              <Code mt={4}>{snapshot?.verification_id || "-"}</Code>
-            </div>
-            <div>
-              <Text size="xs" c="dimmed">最后更新时间</Text>
-              <Text size="sm" mt={4}>{formatTimestamp(snapshot?.updated_at)}</Text>
-            </div>
-          </SimpleGrid>
-          <Divider my={4} />
-          <Text size="xs" c="dimmed">
-            协议口径：建单 <Code>POST /payments/checkout</Code> 按所选出口国与出口币种发起；随后在算税 <Code>POST /payments/checkout/taxes</Code> 与 Stripe 确认令牌中统一提交此份美国免税州账单，避免触发跨州消费税或订单漂移。
-          </Text>
-        </Stack>
-      </Card>
+      </section>
     </Stack>
   );
 }

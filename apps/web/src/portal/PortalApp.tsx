@@ -24,6 +24,7 @@ import {
 } from "./api";
 import { formatExpiryInput, parseCardPaste, splitExpiry } from "./cardPasteParser";
 import { PORTAL_TEXT, type PortalLang } from "./i18n";
+import { PortalPlanGrid } from "./PortalPlanGrid";
 import {
   BrandBoltIcon,
   ChatGptIcon,
@@ -205,16 +206,27 @@ export function PortalApp() {
       .catch(() => {
         setConnected(false);
       });
-    // Refresh live reference prices every 5 minutes while the tab is visible (matching reference portal).
-    const refreshTimer = window.setInterval(() => {
+    // Refresh live reference prices every 5 minutes while visible, and on tab return if stale (>60s).
+    let lastSiteRefreshAt = Date.now();
+    const refreshSiteIfVisible = (force = false) => {
       if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (!force && now - lastSiteRefreshAt < 60_000) return;
+      lastSiteRefreshAt = now;
       void fetchSiteConfig()
         .then((cfg) => {
           setSiteConfig(cfg);
           setConnected(Boolean(cfg.connected));
         })
         .catch(() => undefined);
-    }, 5 * 60 * 1000);
+    };
+    const refreshTimer = window.setInterval(() => refreshSiteIfVisible(true), 5 * 60 * 1000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        refreshSiteIfVisible(false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     void fetchAuthMe(ctrl.signal)
       .then((me) => setAuth(me))
       .catch(() => undefined);
@@ -235,6 +247,7 @@ export function PortalApp() {
     return () => {
       ctrl.abort();
       window.clearInterval(refreshTimer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [attachTask]);
 
@@ -723,66 +736,18 @@ export function PortalApp() {
           <section className="portal-workspace">
             {/* Left Form Card */}
             <div className="portal-card">
-              {/* Step 1: Plan Selector */}
-              <div className="portal-section-head">
-                <h2 className="portal-section-title">{t.choosePlan}</h2>
-                <div className="portal-currency-toggle" role="group" aria-label="Currency">
-                  <button
-                    type="button"
-                    className={`portal-currency-btn ${displayCurrency === "USD" ? "active" : ""}`}
-                    onClick={() => setDisplayCurrency("USD")}
-                  >
-                    USD
-                  </button>
-                  <span>/</span>
-                  <button
-                    type="button"
-                    className={`portal-currency-btn ${displayCurrency === "RMB" ? "active" : ""}`}
-                    onClick={() => setDisplayCurrency("RMB")}
-                  >
-                    RMB
-                  </button>
-                </div>
-              </div>
-
-              <div className="portal-plan-grid">
-                {siteConfig.plans.map((plan) => {
-                  const active = selectedPlan.id === plan.id;
-                  const priceStr = formatPlanRefPrice(plan);
-                  const discountText = lang === "en" ? plan.discount_en : plan.discount;
-                  return (
-                    <button
-                      key={plan.id}
-                      type="button"
-                      className={`portal-plan-card ${active ? "active" : ""}`}
-                      onClick={() => handleSelectPlan(plan)}
-                      onMouseMove={(e) => {
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        e.currentTarget.style.setProperty("--mx", `${e.clientX - rect.left}px`);
-                        e.currentTarget.style.setProperty("--my", `${e.clientY - rect.top}px`);
-                      }}
-                    >
-                      <div className="portal-plan-top">
-                        <span className="portal-plan-title">
-                          {lang === "en" ? plan.title_en : plan.title}
-                        </span>
-                        {plan.coming_soon ? (
-                          <span className="portal-plan-soon">{lang === "en" ? "Soon" : "即将开放"}</span>
-                        ) : discountText ? (
-                          <span className="portal-plan-discount">{discountText}</span>
-                        ) : null}
-                      </div>
-                      {priceStr && <div className="portal-plan-price">{priceStr}</div>}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <p className="portal-price-caption">
-                {selectedPlan.id === "codex"
-                  ? t.codexComingSoon
-                  : `${lang === "en" ? siteConfig.price_note_en : siteConfig.price_note}${siteConfig.price_updated_at ? ` · ${lang === "en" ? "Updated" : "参考价更新于"} ${siteConfig.price_updated_at}` : ""}${siteConfig.reference_price_status?.stale ? (lang === "en" ? " · Refresh pending, showing last valid rates." : " · 参考价更新暂未完成，沿用上次有效价格。") : ""}`}
-              </p>
+              {/* Step 1: Plan Selector (memoized to avoid re-renders on form typing) */}
+              <PortalPlanGrid
+                lang={lang}
+                choosePlanTitle={t.choosePlan}
+                codexComingSoonText={t.codexComingSoon}
+                displayCurrency={displayCurrency}
+                onChangeCurrency={setDisplayCurrency}
+                siteConfig={siteConfig}
+                selectedPlan={selectedPlan}
+                onSelectPlan={handleSelectPlan}
+                formatPlanRefPrice={formatPlanRefPrice}
+              />
 
               {/* Codex Points Selector (1:1 layout preserved; marked coming soon) */}
               {selectedPlan.id === "codex" && (

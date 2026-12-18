@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Stack, Text } from "@mantine/core";
+import { Alert, Button, Stack, Text } from "@mantine/core";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
 interface Props {
@@ -17,7 +17,7 @@ export class ErrorBoundary extends Component<Props, State> {
   static getDerivedStateFromError(error: Error): State {
     return {
       hasError: true,
-      message: error?.message || "页面组件渲染异常",
+      message: error?.message || "页面渲染异常",
     };
   }
 
@@ -32,18 +32,18 @@ export class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <Card withBorder radius="lg" p="lg" className="workspace-panel">
+        <section className="ops-panel">
           <Stack gap="sm">
-            <Alert color="red" title={this.props.title || "该功能面板加载失败"}>
+            <Alert color="red" title={this.props.title || "页面加载失败"}>
               <Text size="sm">{this.state.message}</Text>
             </Alert>
             <div>
               <Button size="xs" variant="default" onClick={this.handleReset}>
-                重试加载面板
+                重试
               </Button>
             </div>
           </Stack>
-        </Card>
+        </section>
       );
     }
     return this.props.children;

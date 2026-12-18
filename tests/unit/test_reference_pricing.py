@@ -146,3 +146,49 @@ def test_public_site_config_and_admin_refresh_endpoints(monkeypatch, tmp_path):
     assert plus["default_region"] == "PH"
     assert plus["usd_price"] == round(982.14 / 64.0, 2)
     assert "EG" in plus["region_prices"]
+
+
+def test_pro_lite_jp_seed_is_calibrated_15273():
+    assert reference_pricing.DEFAULT_LOCAL_PRICES["pro_lite"]["JP"]["amount"] == 15273.0
+
+
+def test_uncalibrated_seed_cannot_override_checkout_verified_region(monkeypatch, tmp_path):
+    monkeypatch.delenv("GSS_PINNED_PLAN_REGIONS", raising=False)
+    svc, _ = _fresh_service(monkeypatch, tmp_path)
+    rates = {
+        "USD": 1.0,
+        "CNY": 6.70,
+        "PHP": 64.15,
+        "EGP": 60.0,  # Makes seed EG (4736.84 / 60 = $78.95) look cheaper than CL ($84.41).
+        "CLP": 1023.13,
+        "JPY": 161.76,
+    }
+    monkeypatch.setattr(reference_pricing, "fetch_live_fx_rates", lambda timeout=8.0: (rates, "mock"))
+    svc.refresh_fx_sync()
+    assert svc.record_observed_price(plan="pro_lite", country="CL", currency="CLP", amount="86365", source="checkout") is True
+
+    out = svc.compute()
+    assert out["reference_prices"]["pro_lite"]["country"] == "CL"
+    assert "EG" in out["reference_prices"]["pro_lite"]["region_prices"]
+
+
+def test_pinned_plan_regions_locks_default_region_despite_fx_moves(monkeypatch, tmp_path):
+    svc, _ = _fresh_service(monkeypatch, tmp_path)
+    monkeypatch.setenv("GSS_PINNED_PLAN_REGIONS", "plus=PH,pro_lite=CL,pro=PH")
+    weak_jpy = {
+        "USD": 1.0,
+        "CNY": 7.0,
+        "PHP": 63.77,
+        "EGP": 54.23,
+        "CLP": 1016.25,
+        "JPY": 220.0,
+    }
+    monkeypatch.setattr(reference_pricing, "fetch_live_fx_rates", lambda timeout=8.0: (weak_jpy, "mock-weak-jpy"))
+    svc.refresh_fx_sync()
+
+    out = svc.compute()
+    assert out["reference_prices"]["plus"]["country"] == "PH"
+    assert out["reference_prices"]["pro_lite"]["country"] == "CL"
+    assert out["reference_prices"]["pro"]["country"] == "PH"
+    # Non-pinned plans keep dynamic behavior.
+    assert out["reference_prices"]["pro_max"]["country"] == "JP"

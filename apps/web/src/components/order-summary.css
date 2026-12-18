@@ -1,31 +1,31 @@
 .order-summary {
   display: grid;
-  gap: 20px;
+  gap: 14px;
   min-width: 0;
 }
 
 .order-summary-card {
   min-width: 0;
-  padding: 24px;
+  padding: 18px 20px;
   border: 1px solid var(--studio-line);
-  border-radius: 20px;
+  border-radius: 12px;
   background: var(--studio-surface);
   color: var(--studio-ink);
 }
 
 .order-summary-card h2 {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.5;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.45;
 }
 
 .order-summary-details {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: baseline;
-  gap: 12px;
-  margin: 18px 0 0;
+  gap: 10px 12px;
+  margin: 14px 0 0;
 }
 
 .order-summary-details dt,
@@ -33,26 +33,26 @@
   margin: 0;
   color: var(--studio-muted);
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.5;
 }
 
 .order-summary-details dd {
   margin: 0;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 550;
   text-align: right;
   overflow-wrap: anywhere;
 }
 
 .order-receipt {
-  border-top: 4px solid var(--studio-brand);
+  border-top: 2px solid var(--studio-brand);
 }
 
 .order-receipt-head {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 24px;
+  gap: 8px;
+  margin-bottom: 16px;
 }
 
 .order-receipt-head > svg {
@@ -61,57 +61,58 @@
 }
 
 .order-receipt-head h2 {
-  font-size: 17px;
+  font-size: 14.5px;
 }
 
 .order-receipt-stamp {
   margin-left: auto;
-  padding: 3px 9px;
+  padding: 2px 8px;
   border: 1px solid var(--studio-line);
   border-radius: 6px;
   color: var(--studio-muted);
   font-size: 11px;
-  transform: rotate(-5deg);
+  font-weight: 600;
 }
 
 .order-receipt-stamp[data-tone="complete"] {
-  color: var(--mantine-color-green-text);
-  border-color: currentColor;
+  color: var(--studio-green);
+  border-color: color-mix(in srgb, var(--studio-green) 35%, transparent);
+  background: var(--studio-green-bg);
 }
 
 .order-receipt-stamp[data-tone="failed"],
 .order-receipt-error {
-  color: var(--mantine-color-red-text);
+  color: var(--studio-red);
 }
 
 .order-receipt-amount {
-  margin: 4px 0 20px;
-  font-size: 30px;
-  line-height: 1.35;
-  font-weight: 600;
-  letter-spacing: -.04em;
+  margin: 4px 0 16px;
+  font-size: 26px;
+  line-height: 1.25;
+  font-weight: 650;
+  letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
 .order-receipt-amount[data-placeholder] {
   color: var(--studio-muted);
-  font-size: 23px;
-  letter-spacing: -.02em;
+  font-size: 20px;
+  letter-spacing: -0.015em;
 }
 
 .order-receipt-note {
-  margin: 0 0 16px;
+  margin: 0 0 12px;
   font-size: 12px;
   overflow-wrap: anywhere;
 }
 
 .order-receipt-status {
   margin: 0;
-  border-top: 1px dashed var(--studio-line);
-  padding-top: 16px;
+  border-top: 1px solid var(--studio-line-subtle);
+  padding-top: 12px;
   color: var(--studio-body);
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 .flow-error-link {

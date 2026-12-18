@@ -9,7 +9,6 @@ import {
   Stack,
   Text,
   TextInput,
-  Paper,
 } from "@mantine/core";
 import { IconCheck } from "@tabler/icons-react";
 
@@ -99,7 +98,7 @@ export function PlanPicker({ plan, onPlan, country, onCountry, team, onTeam, dis
       )}
 
       {family === "team" && (
-        <Paper withBorder p={compact ? "sm" : "md"} radius="md">
+        <div className="ops-inset">
           <Stack gap="sm">
             <NumberInput
               label="席位（最少 2 人）"
@@ -156,11 +155,8 @@ export function PlanPicker({ plan, onPlan, country, onCountry, team, onTeam, dis
               onChange={(event) => onTeam({ ...team, promoCode: event.currentTarget.value })}
               disabled={disabled}
             />
-            <Text size="xs" c="dimmed">
-              席位会写入 ChatGPT Team 结账，实际金额以长链页面为准。
-            </Text>
           </Stack>
-        </Paper>
+        </div>
       )}
     </Stack>
   );

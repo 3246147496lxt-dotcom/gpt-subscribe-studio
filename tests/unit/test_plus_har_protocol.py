@@ -1231,3 +1231,58 @@ def test_app_confirm_403_region_unavailable_returns_failed_without_unknown_lock(
     assert "未扣款" in outcome["message"]
     assert context.get("app_confirmation_started") is False
 
+
+
+def test_app_confirm_409_and_403_reset_confirmation_started_for_direct_pay_from_url():
+    import json as _json
+    import time as _time
+    from types import SimpleNamespace
+    from gss_core.plus_har_protocol import PlusHarProtocol
+    from gss_contracts.errors import DomainError
+
+    def _make_hp(status: int, msg: str, *, intent_id: str = "", confirmed=None):
+        hp = PlusHarProtocol.__new__(PlusHarProtocol)
+        hp.checkout_id = "oaics_test409"
+        hp.ctoken = "ctoken_1"
+        hp.checkout_url = "https://chatgpt.com/checkout/oaics_test409"
+        hp.confirmation_started = True
+        hp.intent_id = intent_id
+        hp.confirmed = confirmed
+        hp.raw = {}
+        hp.last_error = None
+        hp.last_http_trace = None
+        hp.timeout = 5.0
+        hp.t0 = _time.time()
+        hp._save_payment_method_choice = None
+        hp._reset_web_session = lambda: None
+        body_text = _json.dumps({"message": msg})
+        hp._app = lambda method, path, **kw: SimpleNamespace(
+            status_code=status,
+            text=body_text,
+            content=body_text.encode(),
+            headers={},
+            json=lambda: {"message": msg},
+        )
+        hp.client = SimpleNamespace(sentinel_token="tok", sentinel_so="so")
+        return hp
+
+    for status, msg, code in [
+        (409, "A purchase is already in progress for this account.", "purchase_already_in_progress"),
+        (403, "Checkout is not available in your region.", "checkout_region_unavailable"),
+    ]:
+        hp = _make_hp(status, msg)
+        try:
+            hp._app_confirm()
+            raise AssertionError("expected DomainError")
+        except DomainError as exc:
+            assert (exc.detail or {}).get("code") == code
+            assert hp.confirmation_started is False
+
+        # If an intent already exists, keep confirmation_started True.
+        hp_with_intent = _make_hp(status, msg, intent_id="pi_existing")
+        try:
+            hp_with_intent._app_confirm()
+            raise AssertionError("expected DomainError")
+        except DomainError as exc:
+            assert (exc.detail or {}).get("code") == code
+            assert hp_with_intent.confirmation_started is True

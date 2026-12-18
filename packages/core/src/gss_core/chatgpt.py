@@ -686,7 +686,11 @@ def _checkout_body(
 class CheckoutAmountChanged(DomainError):
     """A quote changed before any checkout confirmation was submitted."""
     def __init__(self, amount_minor: int, currency: str):
-        super().__init__(ErrorCode.CHECKOUT_UPSTREAM_ERROR, "结账金额已变化，请重新确认")
+        super().__init__(
+            ErrorCode.CHECKOUT_UPSTREAM_ERROR,
+            "结账金额已变化，请重新确认",
+            detail={"code": "quote_changed", "amount_minor": amount_minor, "currency": str(currency or "").upper()},
+        )
         self.amount_minor = amount_minor
         self.currency = currency
 
@@ -2455,7 +2459,12 @@ class ChatGPTClient:
                 headers=self._route_headers("/backend-api/payments/checkout/taxes", page_url=page_url),
                 timeout=self.timeout,
             )
-        except Exception:
+        except Exception as exc:
+            logger.info(
+                "checkout_taxes_quote_error checkout_id=%s type=%s",
+                checkout_id,
+                type(exc).__name__,
+            )
             return None, currency
         if int(getattr(response, "status_code", 0) or 0) >= 400:
             _log_upstream_failure("/backend-api/payments/checkout/taxes", response, level=logging.INFO)
@@ -2526,6 +2535,11 @@ class ChatGPTClient:
         client_session_id: str = "",
         customer_id: str = "",
         currency: str = "",
+        guid: str = "",
+        muid: str = "",
+        sid: str = "",
+        elements_session_id: str = "",
+        elements_session_config_id: str = "",
     ) -> str:
         """创建 confirmation token。
 
@@ -2573,9 +2587,15 @@ class ChatGPTClient:
             body["payment_method_data[client_attribution_metadata][merchant_integration_version]"] = "2021"
             body["payment_method_data[client_attribution_metadata][payment_intent_creation_flow]"] = "deferred"
             body["payment_method_data[client_attribution_metadata][payment_method_selection_flow]"] = "merchant_specified"
-            body["payment_method_data[guid]"] = uuid.uuid4().hex
-            body["payment_method_data[muid]"] = uuid.uuid4().hex
-            body["payment_method_data[sid]"] = uuid.uuid4().hex
+            body["payment_method_data[guid]"] = guid or uuid.uuid4().hex
+            body["payment_method_data[muid]"] = muid or uuid.uuid4().hex
+            body["payment_method_data[sid]"] = sid or uuid.uuid4().hex
+            if elements_session_id:
+                body["payment_method_data[client_attribution_metadata][elements_session_id]"] = elements_session_id
+                body["client_attribution_metadata[elements_session_id]"] = elements_session_id
+            if elements_session_config_id:
+                body["payment_method_data[client_attribution_metadata][elements_session_config_id]"] = elements_session_config_id
+                body["client_attribution_metadata[elements_session_config_id]"] = elements_session_config_id
             if radar_token:
                 body["payment_method_data[radar_options][hcaptcha_token]"] = radar_token
             body["client_attribution_metadata[client_session_id]"] = _csid
@@ -2597,11 +2617,31 @@ class ChatGPTClient:
         )
         payload = _json(response)
         token = str(payload.get("id") or "")
-        if int(getattr(response, "status_code", 0) or 0) >= 400 or not token:
+        status = int(getattr(response, "status_code", 0) or 0)
+        if status >= 400 or not token:
             _log_upstream_failure("/v1/confirmation_tokens", response)
             error = payload.get("error") if isinstance(payload.get("error"), dict) else {}
             message = str(error.get("message") or payload.get("message") or "创建 confirmation token 失败")
-            raise DomainError(ErrorCode.PAYMENT_UNKNOWN_STATE, redact_sensitive(message))
+            err_code = str(error.get("code") or "")
+            declined = status == 402 and err_code == "card_declined" or err_code in {
+                "card_declined", "expired_card", "incorrect_cvc", "incorrect_number",
+            }
+            exc = DomainError(
+                ErrorCode.PAYMENT_DECLINED if declined else ErrorCode.CHECKOUT_UPSTREAM_ERROR,
+                redact_sensitive(message),
+                detail={"code": err_code or "confirmation_token_failed", "http_status": status or None},
+            )
+            exc._http_trace = build_redacted_http_trace(
+                title="Stripe 卡片令牌化",
+                method="POST",
+                url=f"{STRIPE_BASE}/v1/confirmation_tokens",
+                http_status=status or None,
+                stage="payment_tokenize",
+                request_form=body,
+                response_json=payload,
+                response_text=getattr(response, "text", ""),
+            )
+            raise exc
         return token
 
     def _sync_billing_tax(
@@ -2667,10 +2707,18 @@ class ChatGPTClient:
         publishable_key: str = "",
         save_choice: Optional[bool] = None,
         expected_amount_minor: Optional[int] = None,
+        allow_lower_quote: bool = False,
+        return_url: str = "",
+        guid: str = "",
+        muid: str = "",
+        sid: str = "",
+        stripe_js_id: str = "",
+        on_confirmation_start: Optional[Callable[[], None]] = None,
     ) -> Dict[str, Any]:
         session_id = public_checkout_id(checkout_session_id)
         page_url = checkout_url or f"{APP_BASE}/checkout/{session_id}"
         processor = processor_entity or _processor_from_checkout_url(checkout_url)
+        self._last_stripe_confirm_amount_minor = None
         # 文档 2.3：taxes snapshot.amount_total 才是 Confirm 的 expected_amount。
         tax_minor = self._sync_billing_tax(
             session_id=session_id,
@@ -2680,23 +2728,40 @@ class ChatGPTClient:
             currency=currency,
             strict=not session_id.startswith("cs_"),
         )
+        effective_expected = expected_amount_minor
         if expected_amount_minor is not None:
-            if tax_minor is None:
+            if tax_minor is None and not session_id.startswith("cs_"):
                 raise DomainError(ErrorCode.CHECKOUT_UPSTREAM_ERROR, "未读到最终税费报价，尚未提交确认")
-            if tax_minor != expected_amount_minor:
-                raise CheckoutAmountChanged(tax_minor, currency)
+            if tax_minor is not None:
+                if allow_lower_quote and 0 < tax_minor < expected_amount_minor:
+                    effective_expected = tax_minor
+                elif tax_minor != expected_amount_minor:
+                    raise CheckoutAmountChanged(tax_minor, currency)
         if session_id.startswith("cs_"):
-            return self.confirm_stripe_custom_checkout(
-                checkout_session_id=session_id,
-                publishable_key=publishable_key,
-                confirmation_token=confirm_token,
-                return_url=stripe_verify_url(session_id, processor=processor),
-                expected_amount=tax_minor,
-                billing=billing,
-                currency=currency,
-                save_choice=save_choice,
-                strict_expected_amount=expected_amount_minor is not None,
-            )
+            stripe_kwargs: Dict[str, Any] = {
+                "checkout_session_id": session_id,
+                "publishable_key": publishable_key,
+                "confirmation_token": confirm_token,
+                "return_url": return_url or stripe_verify_url(session_id, processor=processor),
+                "expected_amount": effective_expected if effective_expected is not None else tax_minor,
+                "billing": billing,
+                "currency": currency,
+                "save_choice": save_choice,
+                "strict_expected_amount": expected_amount_minor is not None,
+            }
+            if allow_lower_quote:
+                stripe_kwargs["allow_lower_quote"] = True
+            if guid:
+                stripe_kwargs["guid"] = guid
+            if muid:
+                stripe_kwargs["muid"] = muid
+            if sid:
+                stripe_kwargs["sid"] = sid
+            if stripe_js_id:
+                stripe_kwargs["stripe_js_id"] = stripe_js_id
+            if on_confirmation_start is not None:
+                stripe_kwargs["on_confirmation_start"] = on_confirmation_start
+            return self.confirm_stripe_custom_checkout(**stripe_kwargs)
         confirm_body: Dict[str, Any] = {
             "checkout_session_id": session_id,
             "confirmation_token": confirm_token,
@@ -2708,7 +2773,11 @@ class ChatGPTClient:
         if save_choice is not None:
             confirm_body["save_payment_method_for_reuse"] = "true" if save_choice else "false"
 
+        if effective_expected is not None:
+            self._last_stripe_confirm_amount_minor = effective_expected
         # A validation message is not evidence that the submitted request had no effect.
+        if callable(on_confirmation_start):
+            on_confirmation_start()
         response = self.http.post(
             f"{APP_BASE}/backend-api/payments/checkout/confirm",
             json=confirm_body,
@@ -2751,12 +2820,19 @@ class ChatGPTClient:
         currency: str = "",
         save_choice: Optional[bool] = None,
         strict_expected_amount: bool = False,
+        allow_lower_quote: bool = False,
+        guid: str = "",
+        muid: str = "",
+        sid: str = "",
+        stripe_js_id: str = "",
+        on_confirmation_start: Optional[Callable[[], None]] = None,
     ) -> Dict[str, Any]:
         """cs_live：文档 4.2 Hosted/Custom Checkout（init → tax_region → elements → confirm）。
 
         ``save_choice``：会话要求显式保存选择时传 True/False；
         None 表示不带该字段（默认行为）。
         """
+        self._last_stripe_confirm_amount_minor = None
         session_id = public_checkout_id(checkout_session_id)
         pk = str(publishable_key or "").strip()
         token = str(confirmation_token or "").strip()
@@ -2767,7 +2843,7 @@ class ChatGPTClient:
         if not token.startswith("ctoken_"):
             raise DomainError(ErrorCode.PAYMENT_DECLINED, "缺少 confirmation token")
         locale = str((self.language or "en-US").split("-")[0] or "en")
-        stripe_js_id = str(uuid.uuid4())
+        stripe_js_id = stripe_js_id or str(uuid.uuid4())
         started = time.monotonic()
         init_body: Dict[str, str] = {
             "browser_locale": self.language or "en-US",
@@ -2787,15 +2863,28 @@ class ChatGPTClient:
             stripe_js_id=stripe_js_id,
             locale=locale,
         )
+        minor = expected_amount
         if strict_expected_amount:
             actual_minor = expected_amount_minor(tax_payload)
             _, actual_currency = quote_from_payload(tax_payload, currency)
-            if actual_minor is None or (actual_currency and actual_currency.upper() != currency.upper()):
+            if actual_minor is None:
+                # custom_checkout_server_updates_1 sessions may compute tax on
+                # ChatGPT's /checkout/taxes endpoint and return an empty/soft
+                # response for Stripe's tax_region update; fall back to /init.
+                actual_minor = expected_amount_minor(init_payload)
+                _, actual_currency = quote_from_payload(init_payload, currency)
+            if actual_minor is None or (currency and actual_currency and actual_currency.upper() != currency.upper()):
                 raise DomainError(ErrorCode.CHECKOUT_UPSTREAM_ERROR, "最终 Stripe 报价未核实，尚未提交确认")
-            if actual_minor != expected_amount:
-                raise CheckoutAmountChanged(actual_minor, currency)
-        minor = expected_amount
-        if minor is None:
+            if expected_amount is not None:
+                if allow_lower_quote and 0 < actual_minor < expected_amount:
+                    minor = actual_minor
+                elif actual_minor != expected_amount:
+                    raise CheckoutAmountChanged(actual_minor, currency)
+                else:
+                    minor = actual_minor
+            else:
+                minor = actual_minor
+        elif minor is None:
             minor = expected_amount_minor(tax_payload) or expected_amount_minor(init_payload)
         if minor is None:
             raise DomainError(
@@ -2823,9 +2912,9 @@ class ChatGPTClient:
             "expected_amount": str(minor),
             "return_url": return_url or stripe_verify_url(session_id),
             "consent[terms_of_service]": "accepted",
-            "guid": _stripe_device_id(),
-            "muid": _stripe_device_id(),
-            "sid": _stripe_device_id(),
+            "guid": guid or _stripe_device_id(),
+            "muid": muid or _stripe_device_id(),
+            "sid": sid or _stripe_device_id(),
             "time_on_page": str(max(8000, int((time.monotonic() - started) * 1000))),
             "client_attribution_metadata[client_session_id]": stripe_js_id,
             "client_attribution_metadata[checkout_session_id]": session_id,
@@ -2852,6 +2941,9 @@ class ChatGPTClient:
             value = str(init_payload.get(key) or tax_payload.get(key) or "")
             if value:
                 confirm_body[key] = value
+        self._last_stripe_confirm_amount_minor = minor
+        if callable(on_confirmation_start):
+            on_confirmation_start()
         payload = self._post_stripe_form(
             f"{STRIPE_BASE}/v1/payment_pages/{session_id}/confirm",
             confirm_body,
@@ -3119,6 +3211,14 @@ class ChatGPTClient:
             unknown = _stripe_unknown_param(payload)
             if not unknown:
                 break
+            if url.rstrip("/").endswith("/confirm"):
+                protected = {
+                    "key", "_stripe_version", "confirmation_token",
+                    "expected_amount", "expected_payment_method_type",
+                    "payment_method", "payment_method_data", "return_url",
+                }
+                if unknown in protected or unknown.split("[", 1)[0] in protected:
+                    break
             removed = False
             for key in list(data):
                 if key == unknown or key.startswith(unknown + "["):
@@ -3128,7 +3228,20 @@ class ChatGPTClient:
                 break
         if status >= 400:
             _log_upstream_failure(url, response)
-            _raise_stripe(payload, status)
+            try:
+                _raise_stripe(payload, status)
+            except DomainError as exc:
+                exc._http_trace = build_redacted_http_trace(
+                    title="Stripe 结账请求",
+                    method="POST",
+                    url=url,
+                    http_status=status,
+                    stage="payment_confirm",
+                    request_form=data,
+                    response_json=payload,
+                    response_text=getattr(response, "text", ""),
+                )
+                raise
         return payload
 
     def _post_stripe_form_soft(self, url: str, body: Dict[str, str]) -> Dict[str, Any]:

@@ -13,14 +13,12 @@ import {
 import {
   IconAlertCircle,
   IconCheck,
-  IconClock,
   IconCopy,
   IconCreditCard,
   IconEye,
   IconEyeOff,
   IconGavel,
   IconLock,
-  IconReceipt,
   IconShieldCheck,
   IconTrash,
 } from "@tabler/icons-react";
@@ -187,15 +185,9 @@ export function OrderLedgerDetailModal({
       opened
       onClose={onClose}
       size="lg"
-      radius="lg"
-      padding="lg"
-      centered
       title={
         <Group gap="xs" align="center" wrap="wrap">
-          <span className="order-detail-title-icon" aria-hidden="true">
-            <IconReceipt size={17} stroke={1.9} />
-          </span>
-          <Text fw={700} size="md">订单详情</Text>
+          <span>订单详情</span>
           <span className={`ledger-pill ledger-pill--status-${statusInfo.tone}`}>
             <span className={`ledger-dot ledger-dot--${statusInfo.tone}`} />
             {statusInfo.label}
@@ -204,156 +196,136 @@ export function OrderLedgerDetailModal({
             {planLabel(order.plan)}
           </span>
           {order.active_lock_id && (
-            <Badge color="red" variant="filled" size="xs">资金锁</Badge>
+            <Badge color="red" variant="light" size="xs">已锁定</Badge>
           )}
         </Group>
       }
     >
       <Stack gap="md">
-        {/* 1. 顶部 4 格核心指标条 */}
-        <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
-          <div className="order-kpi-card">
-            <span className="order-kpi-label">订单金额</span>
-            <span className="order-kpi-value">{amountText ?? "—"}</span>
-            <span className="order-kpi-sub">
-              {order.currency ? `${order.currency}${order.tax_delta ? ` · 税差 ${order.tax_delta}` : ""}` : "尚未报价"}
+        <div className="ops-metric-strip ops-metric-strip--inset">
+          <div className="ops-metric-cell">
+            <span className="ops-metric-label">金额</span>
+            <span className="ops-metric-value ops-metric-value--md">{amountText ?? "—"}</span>
+            <span className="ops-metric-foot">
+              {order.currency ? `${order.currency}${order.tax_delta ? ` · 税差 ${order.tax_delta}` : ""}` : "未报价"}
             </span>
           </div>
-          <div className="order-kpi-card">
-            <span className="order-kpi-label">总耗时</span>
-            <span className="order-kpi-value">
+          <div className="ops-metric-cell">
+            <span className="ops-metric-label">耗时</span>
+            <span className="ops-metric-value ops-metric-value--md">
               {totalMs != null ? formatDurationMs(totalMs) : "—"}
             </span>
-            <span className="order-kpi-sub">
-              {totalMs != null ? `${totalMs.toLocaleString()} ms` : "未记录耗时"}
+            <span className="ops-metric-foot">
+              {totalMs != null ? `${totalMs.toLocaleString()} ms` : "—"}
             </span>
           </div>
-          <div className="order-kpi-card">
-            <span className="order-kpi-label">账号与卡片</span>
-            <span className="order-kpi-value order-kpi-value--sm" title={emailText || undefined}>
+          <div className="ops-metric-cell">
+            <span className="ops-metric-label">账号</span>
+            <span className="ops-metric-value ops-metric-value--sm" title={emailText || undefined}>
               {emailText || (order.account_tag ? `#${order.account_tag}` : "—")}
             </span>
-            <span className="order-kpi-sub">
-              {order.card_brand ? `卡片 ${order.card_brand}` : "未提交卡片"}
+            <span className="ops-metric-foot">
+              {order.card_brand || "未提交卡片"}
             </span>
           </div>
-          <div className="order-kpi-card">
-            <span className="order-kpi-label">自动续费</span>
-            <div style={{ marginTop: 4 }}>
-              <Badge size="sm" variant="light" color={autoRenewColor(order.auto_renew_status)}>
+          <div className="ops-metric-cell">
+            <span className="ops-metric-label">自动续费</span>
+            <div style={{ marginTop: 2 }}>
+              <Badge size="xs" variant="light" color={autoRenewColor(order.auto_renew_status)}>
                 {autoRenewLabel(order.auto_renew_status)}
               </Badge>
             </div>
-            <span className="order-kpi-sub">
+            <span className="ops-metric-foot">
               {order.auto_renew_canceled_at
                 ? formatDateTimeCompact(order.auto_renew_canceled_at)
                 : order.auto_cancel_renew
-                  ? `已勾选${(order.auto_renew_attempts ?? 0) > 0 ? ` · 尝试 ${order.auto_renew_attempts} 次` : ""}`
-                  : "下单未勾选"}
+                  ? "已勾选"
+                  : "未勾选"}
             </span>
           </div>
-        </SimpleGrid>
+        </div>
 
-        {/* 2. 耗时细分卡片（核心可视化拆解：建单耗时、支付耗时、关闭续费等） */}
-        <section className="order-detail-section">
-          <div className="order-detail-section-head">
-            <Group gap={6} align="center">
-              <IconClock size={15} stroke={1.9} />
-              <span>总耗时细分</span>
-            </Group>
-            <span className="order-detail-section-right">
-              {totalMs != null ? `总计 ${formatPreciseDuration(totalMs)}` : "暂无耗时记录"}
-            </span>
-          </div>
-
-          <div className="order-detail-section-body">
-            {barSegments.length > 0 && barTotal > 0 && (
-              <div className="timing-stacked-bar" role="img" aria-label="阶段耗时占比条">
-                {barSegments.map((seg) => {
-                  const widthPct = Math.max(2, ((seg.ms ?? 0) / barTotal) * 100);
-                  return (
-                    <div
-                      key={seg.key}
-                      className="timing-stacked-seg"
-                      style={{ width: `${widthPct}%`, background: seg.color }}
-                      title={`${seg.label}：${formatPreciseDuration(seg.ms)} (${seg.percent}%)`}
-                    />
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="timing-rows">
-              {segments.map((seg) => {
-                const hasVal = seg.ms != null;
-                return (
-                  <div key={seg.key} className="timing-row">
-                    <div className="timing-row-name">
-                      <span
-                        className="timing-dot"
-                        style={{ background: hasVal ? seg.color : "#cbd5e1" }}
-                      />
-                      <span>{seg.label}</span>
-                    </div>
-                    <div className="timing-row-track">
-                      <div
-                        className="timing-row-fill"
-                        style={{
-                          width: hasVal ? `${Math.max(seg.ms! > 0 ? 3 : 0, seg.percent)}%` : "0%",
-                          background: seg.color,
-                        }}
-                      />
-                    </div>
-                    <div className="timing-row-val">
-                      {hasVal ? (
-                        <>
-                          <strong>{formatPreciseDuration(seg.ms)}</strong>
-                          <span className="timing-row-pct">{seg.percent}%</span>
-                        </>
-                      ) : (
-                        <span className="timing-row-empty">{seg.emptyText || "—"}</span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-
-        {/* 3. 异常速览条（有失败原因时一键直达结构化失败详情） */}
         {hasFail && (
           <Alert
             color="red"
-            radius="md"
             icon={<IconAlertCircle size={16} />}
-            title={order.failure_code ? `异常码：${order.failure_code.toUpperCase()}` : "订单异常"}
+            title={order.failure_code ? order.failure_code.toUpperCase() : "订单异常"}
           >
             <Group justify="space-between" align="center" wrap="wrap" gap="xs">
               <Text size="xs">
-                {order.last_error || order.auto_renew_error || "该订单执行未成功，可查看结构化接口请求与响应。"}
+                {order.last_error || order.auto_renew_error || "执行未成功。"}
               </Text>
-              <Button
-                size="xs"
-                variant="white"
-                color="red"
-                onClick={() => onOpenFailureDetail(order)}
-              >
-                查看接口失败详情
+              <Button size="compact-xs" variant="white" color="red" onClick={() => onOpenFailureDetail(order)}>
+                查看原因
               </Button>
             </Group>
           </Alert>
         )}
 
-        {/* 4. 业务与网络信息（整齐双栏 key-value，告别拥挤拼接文本） */}
-        <section className="order-detail-section">
-          <div className="order-detail-section-head">
-            <span>履约与通道信息</span>
+        <section className="order-detail-block">
+          <div className="order-detail-block-head">
+            <span>耗时细分</span>
+            <span className="order-detail-section-right">
+              {totalMs != null ? formatPreciseDuration(totalMs) : "—"}
+            </span>
+          </div>
+
+          {barSegments.length > 0 && barTotal > 0 && (
+            <div className="timing-stacked-bar" role="img" aria-label="阶段耗时占比">
+              {barSegments.map((seg) => {
+                const widthPct = Math.max(2, ((seg.ms ?? 0) / barTotal) * 100);
+                return (
+                  <div
+                    key={seg.key}
+                    className="timing-stacked-seg"
+                    style={{ width: `${widthPct}%`, background: seg.color }}
+                    title={`${seg.label}：${formatPreciseDuration(seg.ms)} (${seg.percent}%)`}
+                  />
+                );
+              })}
+            </div>
+          )}
+
+          <div className="timing-rows">
+            {segments.map((seg) => {
+              const hasVal = seg.ms != null;
+              return (
+                <div key={seg.key} className="timing-row">
+                  <div className="timing-row-name">
+                    <span className="timing-dot" style={{ background: hasVal ? seg.color : "var(--studio-line-strong)" }} />
+                    <span>{seg.label}</span>
+                  </div>
+                  <div className="timing-row-track">
+                    <div
+                      className="timing-row-fill"
+                      style={{
+                        width: hasVal ? `${Math.max(seg.ms! > 0 ? 3 : 0, seg.percent)}%` : "0%",
+                        background: seg.color,
+                      }}
+                    />
+                  </div>
+                  <div className="timing-row-val">
+                    {hasVal ? (
+                      <>
+                        <strong>{formatPreciseDuration(seg.ms)}</strong>
+                        <span className="timing-row-pct">{seg.percent}%</span>
+                      </>
+                    ) : (
+                      <span className="timing-row-empty">{seg.emptyText || "—"}</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="order-detail-block">
+          <div className="order-detail-block-head">
+            <span>订单信息</span>
             <Group gap={6}>
               {order.api_key_name && (
-                <Badge size="xs" variant="outline" color="cyan">
-                  Key: {order.api_key_name}
-                </Badge>
+                <Badge size="xs" variant="light" color="gray">{order.api_key_name}</Badge>
               )}
               <Badge size="xs" variant="light" color={sourceColor(order.source)}>
                 {sourceLabel(order.source)}
@@ -364,58 +336,48 @@ export function OrderLedgerDetailModal({
             <InfoRow label="支付 / 交付">
               <span>{paymentStatusLabel(order.payment_status)} / {deliveryStatusLabel(order.delivery_status)}</span>
             </InfoRow>
-            <InfoRow label="结算地区">
+            <InfoRow label="地区">
               <span>
                 {regionLabel(order.exit_country || order.billing_country)}
                 {order.exit_country && order.exit_country !== order.billing_country ? ` · 账单 ${order.billing_country}` : ""}
               </span>
             </InfoRow>
-            <InfoRow label="协议与路由">
+            <InfoRow label="协议">
               <span>
-                {[
-                  checkoutKindLabel(order.checkout_kind) ?? "未建单",
-                  order.route_profile ? `Route ${order.route_profile}` : null,
-                ].filter(Boolean).join(" · ")}
+                {[checkoutKindLabel(order.checkout_kind) ?? "未建单", order.route_profile || null].filter(Boolean).join(" · ")}
               </span>
             </InfoRow>
-            <InfoRow label="凭证与合规">
-              <Group gap={6} wrap="wrap">
-                <Badge size="xs" variant="light" color={order.billing_verified ? "teal" : "gray"}>
-                  {order.billing_verified ? "已免税核验" : "未核验账单"}
-                </Badge>
-                {order.session_reissued && (
-                  <Badge size="xs" variant="light" color="indigo">Session 已重签</Badge>
-                )}
+            <InfoRow label="账单状态">
+              <Group gap={6} justify="flex-end" wrap="wrap">
+                <span>{order.billing_verified ? "已核验" : "未核验"}</span>
+                {order.session_reissued && <Badge size="xs" variant="light" color="gray">已重签</Badge>}
               </Group>
             </InfoRow>
-            <InfoRow label="创建时间">
+            <InfoRow label="创建">
               <span className="order-detail-mono">{formatDateTimeCompact(order.created_at)}</span>
             </InfoRow>
-            <InfoRow label="完成 / 更新">
+            <InfoRow label="更新">
               <span className="order-detail-mono">{formatDateTimeCompact(order.finished_at || order.updated_at)}</span>
             </InfoRow>
-            <InfoRow label="执行与对账">
-              <span>尝试 {order.job_attempts ?? 0} 次 · 对账 {order.reconcile_attempts} 次</span>
+            <InfoRow label="重试 / 对账">
+              <span>{order.job_attempts ?? 0} / {order.reconcile_attempts} 次</span>
             </InfoRow>
-            <InfoRow label="出口网络">
+            <InfoRow label="出口">
               <span>
                 {order.proxy_last_exit_ip || order.proxy_last_sid || (order.proxy_rotations ?? 0) > 0
                   ? [
                     order.proxy_last_exit_ip,
-                    (order.proxy_rotations ?? 0) > 0 ? `切线 ${order.proxy_rotations} 次` : null,
-                    order.proxy_last_sid ? `SID ${order.proxy_last_sid}` : null,
+                    (order.proxy_rotations ?? 0) > 0 ? `换线 ${order.proxy_rotations} 次` : null,
                   ].filter(Boolean).join(" · ")
-                  : "默认出口"}
+                  : "默认"}
               </span>
             </InfoRow>
           </div>
         </section>
 
-        {/* 5. 关联标识（仅展示有值的 ID，零冗余） */}
-        <section className="order-detail-section">
-          <div className="order-detail-section-head">
-            <span>关联标识</span>
-            <span className="order-detail-section-right">点击复制完整 ID</span>
+        <section className="order-detail-block">
+          <div className="order-detail-block-head">
+            <span>关联编号</span>
           </div>
           <div className="order-detail-kv-grid">
             {idRows.map((row) => (
@@ -426,246 +388,201 @@ export function OrderLedgerDetailModal({
           </div>
         </section>
 
-        {/* 5.5 售后凭证金库（AES-256-GCM 30 天加密留存 Session 与虚拟卡） */}
-        <section className="order-detail-section">
-          <div className="order-detail-section-head">
+        <section className="order-detail-block">
+          <div className="order-detail-block-head">
             <Group gap={6} wrap="nowrap">
-              <IconLock size={14} />
-              <span>售后凭证金库（{vaultMeta?.retention_days ?? 30} 天加密留存）</span>
+              <IconLock size={13} />
+              <span>售后凭证</span>
             </Group>
             {vaultLoading ? (
-              <span className="order-detail-section-right">检查留存状态…</span>
+              <span className="order-detail-section-right">检查中…</span>
             ) : vaultMeta?.available ? (
-              <Badge size="xs" variant="light" color="teal">
-                AES-256-GCM · 剩余 {vaultMeta.remaining_days ?? 0} 天
-              </Badge>
+              <span className="ops-metric-tag ops-metric-tag--ok">剩余 {vaultMeta.remaining_days ?? 0} 天</span>
             ) : vaultMeta?.purged_at || vaultMeta?.expired ? (
-              <Badge size="xs" variant="light" color="gray">
-                {vaultMeta.purge_reason === "manual_purge" ? "已人工销毁" : "已满 30 天自动清理"}
-              </Badge>
+              <span className="order-detail-section-right">
+                {vaultMeta.purge_reason === "manual_purge" ? "已销毁" : "已过期清理"}
+              </span>
             ) : (
-              <Badge size="xs" variant="light" color="gray">历史单未留存</Badge>
+              <span className="order-detail-section-right">未留存</span>
             )}
           </div>
 
-          <div className="order-detail-section-body">
-            {vaultLoading ? (
-              <Text size="xs" c="dimmed">正在读取凭证留存元数据…</Text>
-            ) : !vaultMeta || (!vaultMeta.available && !vaultMeta.purged_at && !vaultMeta.expired) ? (
-              <Text size="xs" c="dimmed">
-                该笔订单创建于凭证金库启用前，未保存原始 Session 或虚拟卡信息；新订单将自动加密留存 30 天并在到期后自动清理。
-              </Text>
-            ) : (
-              <Stack gap="xs">
-                <div className="order-detail-kv-grid">
-                  <InfoRow label="Session 留存">
-                    <span>
-                      {vaultMeta.has_session
-                        ? "完整 Session JSON 已加密保存"
-                        : vaultMeta.purged_at
-                          ? "已清理"
-                          : "未保存"}
-                    </span>
+          {vaultLoading ? (
+            <Text size="xs" c="dimmed">读取中…</Text>
+          ) : !vaultMeta || (!vaultMeta.available && !vaultMeta.purged_at && !vaultMeta.expired) ? (
+            <Text size="xs" c="dimmed">该订单未保存原始凭证。</Text>
+          ) : (
+            <Stack gap="xs">
+              <div className="order-detail-kv-grid">
+                <InfoRow label="Session">
+                  <span>{vaultMeta.has_session ? "已加密保存" : vaultMeta.purged_at ? "已清理" : "未保存"}</span>
+                </InfoRow>
+                <InfoRow label="卡片">
+                  <span>
+                    {vaultMeta.card_last4
+                      ? `${vaultMeta.card_brand || "Card"} •••• ${vaultMeta.card_last4}${vaultMeta.card_exp ? ` (${vaultMeta.card_exp})` : ""}`
+                      : vaultMeta.has_card
+                        ? "已加密保存"
+                        : "未记录"}
+                  </span>
+                </InfoRow>
+                {vaultMeta.card_fingerprint && (
+                  <InfoRow label="卡指纹">
+                    <Code fz={11}>{vaultMeta.card_fingerprint}</Code>
                   </InfoRow>
-                  <InfoRow label="虚拟卡摘要">
-                    <span>
-                      {vaultMeta.card_last4
-                        ? `${vaultMeta.card_brand || "Card"} · ${vaultMeta.card_bin || "••••••"} •••• ${vaultMeta.card_last4}${vaultMeta.card_exp ? ` (${vaultMeta.card_exp})` : ""}`
-                        : vaultMeta.has_card
-                          ? "已加密保存"
-                          : "未记录"}
-                    </span>
-                  </InfoRow>
-                  {vaultMeta.card_fingerprint && (
-                    <InfoRow label="卡指纹（跨单关联）">
-                      <Code fz={11}>{vaultMeta.card_fingerprint}</Code>
-                    </InfoRow>
-                  )}
-                  {vaultMeta.expires_at && (
-                    <InfoRow label={vaultMeta.purged_at ? "清理时间" : "自动过期时间"}>
-                      <span className="order-detail-mono">
-                        {formatDateTimeCompact(vaultMeta.purged_at || vaultMeta.expires_at)}
-                      </span>
-                    </InfoRow>
-                  )}
-                </div>
-
-                {vaultError && (
-                  <Alert color="red" radius="md" p="xs">
-                    <Text size="xs">{vaultError}</Text>
-                  </Alert>
                 )}
+                {vaultMeta.expires_at && (
+                  <InfoRow label={vaultMeta.purged_at ? "清理时间" : "过期时间"}>
+                    <span className="order-detail-mono">
+                      {formatDateTimeCompact(vaultMeta.purged_at || vaultMeta.expires_at)}
+                    </span>
+                  </InfoRow>
+                )}
+              </div>
 
-                {vaultMeta.available && (
-                  <Group justify="space-between" align="center" wrap="wrap" gap="xs" pt={2}>
-                    <Group gap="xs">
-                      {!vaultRevealed ? (
-                        <Button
-                          size="compact-xs"
-                          variant="light"
-                          color="blue"
-                          leftSection={<IconEye size={13} />}
-                          loading={vaultBusy}
-                          onClick={() => void handleRevealVault()}
-                        >
-                          解密查看完整凭证
-                        </Button>
-                      ) : (
-                        <Button
-                          size="compact-xs"
-                          variant="light"
-                          color="gray"
-                          leftSection={<IconEyeOff size={13} />}
-                          onClick={() => setVaultRevealed(null)}
-                        >
-                          隐藏明文凭证
-                        </Button>
-                      )}
-                    </Group>
+              {vaultError && (
+                <Alert color="red" p="xs">
+                  <Text size="xs">{vaultError}</Text>
+                </Alert>
+              )}
 
-                    {!confirmPurge ? (
-                      <Button
-                        size="compact-xs"
-                        variant="subtle"
-                        color="red"
-                        leftSection={<IconTrash size={13} />}
-                        disabled={vaultBusy}
-                        onClick={() => setConfirmPurge(true)}
-                      >
-                        提前销毁
+              {vaultMeta.available && (
+                <Group justify="space-between" align="center" wrap="wrap" gap="xs" pt={2}>
+                  {!vaultRevealed ? (
+                    <Button
+                      size="compact-xs"
+                      variant="default"
+                      leftSection={<IconEye size={13} />}
+                      loading={vaultBusy}
+                      onClick={() => void handleRevealVault()}
+                    >
+                      查看凭证
+                    </Button>
+                  ) : (
+                    <Button
+                      size="compact-xs"
+                      variant="default"
+                      leftSection={<IconEyeOff size={13} />}
+                      onClick={() => setVaultRevealed(null)}
+                    >
+                      隐藏凭证
+                    </Button>
+                  )}
+
+                  {!confirmPurge ? (
+                    <Button
+                      size="compact-xs"
+                      variant="subtle"
+                      color="red"
+                      leftSection={<IconTrash size={13} />}
+                      disabled={vaultBusy}
+                      onClick={() => setConfirmPurge(true)}
+                    >
+                      销毁
+                    </Button>
+                  ) : (
+                    <Group gap={6}>
+                      <Text size="xs" c="red">确认永久销毁？</Text>
+                      <Button size="compact-xs" color="red" loading={vaultBusy} onClick={() => void handlePurgeVault()}>
+                        确认
                       </Button>
-                    ) : (
-                      <Group gap={6}>
-                        <Text size="xs" c="red">确认永久销毁？</Text>
-                        <Button
-                          size="compact-xs"
-                          color="red"
-                          loading={vaultBusy}
-                          onClick={() => void handlePurgeVault()}
+                      <Button size="compact-xs" variant="default" disabled={vaultBusy} onClick={() => setConfirmPurge(false)}>
+                        取消
+                      </Button>
+                    </Group>
+                  )}
+                </Group>
+              )}
+
+              {vaultRevealed && (
+                <Stack gap="xs" mt={4}>
+                  {vaultRevealed.card && (
+                    <div className="ops-inset">
+                      <Group justify="space-between" mb={6}>
+                        <Group gap={6}>
+                          <IconCreditCard size={14} />
+                          <Text size="xs" fw={600}>卡片信息</Text>
+                        </Group>
+                        <CopyButton
+                          value={`${vaultRevealed.card.number}|${vaultRevealed.card.exp_month}/${vaultRevealed.card.exp_year}|${vaultRevealed.card.cvc}`}
                         >
-                          确认销毁
-                        </Button>
-                        <Button
-                          size="compact-xs"
-                          variant="default"
-                          disabled={vaultBusy}
-                          onClick={() => setConfirmPurge(false)}
-                        >
-                          取消
-                        </Button>
+                          {({ copied, copy }) => (
+                            <Button size="compact-xs" variant="subtle" leftSection={copied ? <IconCheck size={12} /> : <IconCopy size={12} />} onClick={copy}>
+                              {copied ? "已复制" : "复制全部"}
+                            </Button>
+                          )}
+                        </CopyButton>
                       </Group>
-                    )}
-                  </Group>
-                )}
-
-                {vaultRevealed && (
-                  <Stack gap="xs" mt={4}>
-                    {vaultRevealed.card && (
-                      <div
-                        style={{
-                          padding: "10px 12px",
-                          borderRadius: 8,
-                          border: "1px solid var(--studio-line)",
-                          background: "var(--studio-surface-2, rgba(148,163,184,0.06))",
-                        }}
-                      >
-                        <Group justify="space-between" mb={6}>
-                          <Group gap={6}>
-                            <IconCreditCard size={14} />
-                            <Text size="xs" fw={650}>虚拟卡片完整信息</Text>
+                      <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
+                        <div>
+                          <Text size="xs" c="dimmed">卡号</Text>
+                          <Group gap={4} wrap="nowrap">
+                            <Code fz={12} fw={600}>{vaultRevealed.card.number}</Code>
+                            <CopyButton value={vaultRevealed.card.number}>
+                              {({ copied, copy }) => (
+                                <Button size="compact-xs" variant="subtle" px={4} onClick={copy}>
+                                  {copied ? "✓" : "复制"}
+                                </Button>
+                              )}
+                            </CopyButton>
                           </Group>
-                          <CopyButton
-                            value={`${vaultRevealed.card.number}|${vaultRevealed.card.exp_month}/${vaultRevealed.card.exp_year}|${vaultRevealed.card.cvc}`}
-                          >
-                            {({ copied, copy }) => (
-                              <Button size="compact-xs" variant="subtle" leftSection={copied ? <IconCheck size={12} /> : <IconCopy size={12} />} onClick={copy}>
-                                {copied ? "已复制卡密" : "复制 卡号|效期|CVC"}
-                              </Button>
-                            )}
-                          </CopyButton>
-                        </Group>
-                        <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
-                          <div>
-                            <Text size="xs" c="dimmed">卡号</Text>
-                            <Group gap={4} wrap="nowrap">
-                              <Code fz={12} fw={650}>{vaultRevealed.card.number}</Code>
-                              <CopyButton value={vaultRevealed.card.number}>
-                                {({ copied, copy }) => (
-                                  <Button size="compact-xs" variant="subtle" px={4} onClick={copy}>
-                                    {copied ? "✓" : "复制"}
-                                  </Button>
-                                )}
-                              </CopyButton>
-                            </Group>
-                          </div>
-                          <div>
-                            <Text size="xs" c="dimmed">有效期</Text>
-                            <Code fz={12}>{vaultRevealed.card.exp_month} / {vaultRevealed.card.exp_year}</Code>
-                          </div>
-                          <div>
-                            <Text size="xs" c="dimmed">安全码 (CVC)</Text>
-                            <Code fz={12}>{vaultRevealed.card.cvc || "-"}</Code>
-                          </div>
-                        </SimpleGrid>
-                        {vaultRevealed.card.billing && Object.keys(vaultRevealed.card.billing).length > 0 && (
-                          <Text size="xs" c="dimmed" mt={6}>
-                            账单地址：{Object.entries(vaultRevealed.card.billing).map(([k, v]) => `${k}=${v}`).join(" · ")}
-                          </Text>
-                        )}
-                      </div>
-                    )}
+                        </div>
+                        <div>
+                          <Text size="xs" c="dimmed">有效期</Text>
+                          <Code fz={12}>{vaultRevealed.card.exp_month}/{vaultRevealed.card.exp_year}</Code>
+                        </div>
+                        <div>
+                          <Text size="xs" c="dimmed">CVC</Text>
+                          <Code fz={12}>{vaultRevealed.card.cvc || "-"}</Code>
+                        </div>
+                      </SimpleGrid>
+                      {vaultRevealed.card.billing && Object.keys(vaultRevealed.card.billing).length > 0 && (
+                        <Text size="xs" c="dimmed" mt={6}>
+                          {Object.entries(vaultRevealed.card.billing).map(([k, v]) => `${k}=${v}`).join(" · ")}
+                        </Text>
+                      )}
+                    </div>
+                  )}
 
-                    {vaultRevealed.session && (
-                      <div
+                  {vaultRevealed.session && (
+                    <div className="ops-inset">
+                      <Group justify="space-between" mb={6}>
+                        <Text size="xs" fw={600}>Session JSON</Text>
+                        <CopyButton value={vaultRevealed.session}>
+                          {({ copied, copy }) => (
+                            <Button size="compact-xs" variant="subtle" leftSection={copied ? <IconCheck size={12} /> : <IconCopy size={12} />} onClick={copy}>
+                              {copied ? "已复制" : "复制"}
+                            </Button>
+                          )}
+                        </CopyButton>
+                      </Group>
+                      <Code
+                        block
+                        fz={11}
                         style={{
-                          padding: "10px 12px",
-                          borderRadius: 8,
-                          border: "1px solid var(--studio-line)",
-                          background: "var(--studio-surface-2, rgba(148,163,184,0.06))",
+                          maxHeight: 160,
+                          overflowY: "auto",
+                          whiteSpace: "pre-wrap",
+                          wordBreak: "break-all",
                         }}
                       >
-                        <Group justify="space-between" mb={6}>
-                          <Text size="xs" fw={650}>完整 Session JSON</Text>
-                          <CopyButton value={vaultRevealed.session}>
-                            {({ copied, copy }) => (
-                              <Button size="compact-xs" variant="light" leftSection={copied ? <IconCheck size={12} /> : <IconCopy size={12} />} onClick={copy}>
-                                {copied ? "已复制 Session" : "复制完整 Session"}
-                              </Button>
-                            )}
-                          </CopyButton>
-                        </Group>
-                        <Code
-                          block
-                          fz={11}
-                          style={{
-                            maxHeight: 160,
-                            overflowY: "auto",
-                            whiteSpace: "pre-wrap",
-                            wordBreak: "break-all",
-                          }}
-                        >
-                          {vaultRevealed.session}
-                        </Code>
-                      </div>
-                    )}
-                  </Stack>
-                )}
-              </Stack>
-            )}
-          </div>
+                        {vaultRevealed.session}
+                      </Code>
+                    </div>
+                  )}
+                </Stack>
+              )}
+            </Stack>
+          )}
         </section>
 
-        {/* 6. 审计事件时间线 */}
-        <section className="order-detail-section">
-          <div className="order-detail-section-head">
-            <span>执行时间线</span>
-            <span className="order-detail-section-right">共 {events.length} 条</span>
-          </div>
-          <div className="order-detail-section-body">
+        <details className="ops-disclosure" open={events.length > 0 && events.length <= 8}>
+          <summary>执行时间线 ({events.length})</summary>
+          <div className="ops-disclosure-body">
             {eventsLoading ? (
-              <Text size="xs" c="dimmed">加载事件中...</Text>
+              <Text size="xs" c="dimmed">加载中…</Text>
             ) : events.length === 0 ? (
-              <Text size="xs" c="dimmed">该订单暂无关联审计事件。</Text>
+              <Text size="xs" c="dimmed">暂无记录</Text>
             ) : (
               <div className="order-timeline">
                 {events.map((ev, idx) => (
@@ -677,30 +594,25 @@ export function OrderLedgerDetailModal({
                     />
                     <div className="order-timeline-main">
                       <Group justify="space-between" gap="xs" wrap="nowrap">
-                        <Text size="xs" fw={600}>
-                          {STAGE_LABEL[ev.stage] ?? ev.stage}
-                        </Text>
+                        <Text size="xs" fw={550}>{STAGE_LABEL[ev.stage] ?? ev.stage}</Text>
                         <span className="order-detail-mono order-timeline-time">
                           {formatDateTimeCompact(ev.created_at)}
                         </span>
                       </Group>
-                      {ev.message && (
-                        <Text size="xs" c="dimmed" mt={2}>{ev.message}</Text>
-                      )}
+                      {ev.message && <Text size="xs" c="dimmed" mt={2}>{ev.message}</Text>}
                     </div>
                   </div>
                 ))}
               </div>
             )}
           </div>
-        </section>
+        </details>
 
-        <Group justify="flex-end" gap="xs" pt={2}>
+        <Group justify="flex-end" gap="xs" pt="xs" style={{ borderTop: "1px solid var(--studio-line-subtle)" }}>
           {onManualVerdict && (
             <Button
               size="xs"
-              variant="light"
-              color="blue"
+              variant="default"
               leftSection={<IconGavel size={14} />}
               onClick={() => onManualVerdict(order)}
             >
@@ -716,7 +628,7 @@ export function OrderLedgerDetailModal({
               loading={reconciling}
               onClick={() => onReconcile(order.id)}
             >
-              触发只读对账
+              重新核对
             </Button>
           )}
           <Button size="xs" variant="default" onClick={onClose}>

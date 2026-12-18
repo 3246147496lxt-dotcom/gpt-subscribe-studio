@@ -163,15 +163,9 @@ export function OrderManualVerdictModal({
       opened
       onClose={() => { if (!busy) onClose(); }}
       size="lg"
-      radius="lg"
-      padding="lg"
-      centered
       title={
         <Group gap="xs" align="center" wrap="nowrap">
-          <span className="order-detail-title-icon" aria-hidden="true">
-            <IconGavel size={17} stroke={1.9} />
-          </span>
-          <Text fw={700} size="md">人工判定订单状态</Text>
+          <span>人工判定</span>
           <span className={`ledger-pill ledger-pill--plan ledger-pill--plan-${planPillTone(order.plan)}`}>
             {planLabel(order.plan)}
           </span>
@@ -179,56 +173,50 @@ export function OrderManualVerdictModal({
       }
     >
       <Stack gap="md">
-        {/* 当前订单核对摘要 */}
-        <div className="order-detail-section">
-          <div className="order-detail-section-head">
+        <div className="ops-inset">
+          <Group justify="space-between" gap={8} wrap="wrap" mb={6}>
             <Group gap={8} wrap="wrap">
               <CopyIdBadge value={order.id} prefixLength={12} />
               <span className={`ledger-pill ledger-pill--status-${statusInfo.tone}`}>
                 <span className={`ledger-dot ledger-dot--${statusInfo.tone}`} />
-                当前：{statusInfo.label}
+                {statusInfo.label}
               </span>
               {order.active_lock_id && (
-                <Badge size="xs" color="red" variant="filled">存在活跃资金锁</Badge>
+                <Badge size="xs" color="red" variant="light">已锁定</Badge>
               )}
             </Group>
-            <span className="order-detail-section-right">
-              {amountText ?? "尚未报价"}
-            </span>
-          </div>
-          <div className="order-detail-kv-grid">
-            <div className="order-detail-kv">
-              <span className="order-detail-k">账号</span>
-              <span className="order-detail-v">{order.account_email || order.masked_email || "-"}</span>
-            </div>
-            <div className="order-detail-kv">
-              <span className="order-detail-k">支付 / 交付</span>
-              <span className="order-detail-v">
-                {paymentStatusLabel(order.payment_status)} / {deliveryStatusLabel(order.delivery_status)}
-              </span>
-            </div>
-          </div>
+            <Text size="sm" fw={600} style={{ fontVariantNumeric: "tabular-nums" }}>
+              {amountText ?? "未报价"}
+            </Text>
+          </Group>
+          <Group gap="lg" wrap="wrap">
+            <Text size="xs" c="dimmed">
+              账号：<Text span c="var(--studio-ink)">{order.account_email || order.masked_email || "-"}</Text>
+            </Text>
+            <Text size="xs" c="dimmed">
+              支付 / 交付：<Text span c="var(--studio-ink)">{paymentStatusLabel(order.payment_status)} / {deliveryStatusLabel(order.delivery_status)}</Text>
+            </Text>
+          </Group>
         </div>
 
-        {/* 3 选 1 判定结果卡片 */}
         <div>
-          <Text size="xs" fw={700} c="dimmed" mb={6}>选择最终判定结论</Text>
+          <Text size="xs" fw={600} c="dimmed" mb={6}>判定结果</Text>
           <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
             {options.map((opt) => {
               const selected = verdict === opt.value;
               const borderColor = selected
                 ? opt.tone === "teal"
-                  ? "#0f766e"
+                  ? "var(--studio-green)"
                   : opt.tone === "red"
-                    ? "#dc2626"
-                    : "#246be8"
+                    ? "var(--studio-red)"
+                    : "var(--studio-brand)"
                 : undefined;
               const bgTint = selected
                 ? opt.tone === "teal"
-                  ? "rgba(15, 118, 110, 0.08)"
+                  ? "var(--studio-green-bg)"
                   : opt.tone === "red"
-                    ? "rgba(220, 38, 38, 0.08)"
-                    : "rgba(36, 107, 232, 0.08)"
+                    ? "var(--studio-red-bg)"
+                    : "var(--studio-tint)"
                 : undefined;
 
               return (
@@ -236,65 +224,53 @@ export function OrderManualVerdictModal({
                   key={opt.value}
                   type="button"
                   disabled={opt.disabled || busy}
-                  className="ops-config-tile"
-                  style={{
-                    borderColor,
-                    background: bgTint,
-                    opacity: opt.disabled ? 0.5 : 1,
-                    cursor: opt.disabled ? "not-allowed" : "pointer",
-                  }}
+                  className="ops-verdict-option"
+                  style={{ borderColor, background: bgTint }}
                   onClick={() => {
                     setVerdict(opt.value);
                     setError(null);
                   }}
                 >
-                  <Group justify="space-between" align="center" gap={6} wrap="nowrap">
-                    <Group gap={6} wrap="nowrap">
-                      <Badge size="xs" circle color={opt.tone} variant={selected ? "filled" : "light"}>
-                        {opt.icon}
-                      </Badge>
-                      <Text size="sm" fw={700}>{opt.title}</Text>
-                    </Group>
+                  <Group gap={6} wrap="nowrap">
+                    <Badge size="xs" circle color={opt.tone} variant={selected ? "filled" : "light"}>
+                      {opt.icon}
+                    </Badge>
+                    <Text size="sm" fw={650}>{opt.title}</Text>
                   </Group>
-                  <Text size="xs" c="dimmed" lh={1.45} mt={4}>{opt.desc}</Text>
+                  <Text size="xs" c="dimmed" lh={1.45}>{opt.desc}</Text>
                 </button>
               );
             })}
           </SimpleGrid>
         </div>
 
-        {/* 条件勾选框 */}
         {verdict === "delivered" && (
           <Checkbox
             checked={markAutoRenewCanceled}
             onChange={(e) => setMarkAutoRenewCanceled(e.currentTarget.checked)}
-            label="同时将本单「自动续费」标记为已关闭（适用于已手工/在账号排查页关闭续费的情况）"
+            label="同时标记自动续费已关闭"
             size="sm"
           />
         )}
 
         {needsNoChargeConfirm && (
-          <Alert color="orange" radius="md" icon={<IconAlertCircle size={16} />} title="防重复扣款安全确认">
+          <Alert color="orange" icon={<IconAlertCircle size={16} />}>
             <Checkbox
-              mt={4}
               checked={confirmNoCharge}
               onChange={(e) => setConfirmNoCharge(e.currentTarget.checked)}
-              label="我已核对银行流水或 Stripe 后台，确认本笔订单未发生实际扣款"
+              label="我已核对银行或 Stripe 账单，确认本笔未扣款"
               size="sm"
             />
           </Alert>
         )}
 
-        {/* 审计备注与快捷填入 */}
         <Stack gap="xs">
           <Group gap={6} wrap="wrap" align="center">
-            <Text size="xs" c="dimmed">快捷备注：</Text>
             {QUICK_NOTES[verdict].map((preset) => (
               <Button
                 key={preset}
                 size="compact-xs"
-                variant="light"
-                color="gray"
+                variant="default"
                 onClick={() => setNote(preset)}
               >
                 {preset}
@@ -303,8 +279,8 @@ export function OrderManualVerdictModal({
           </Group>
 
           <Textarea
-            label="人工判定备注（必填，将永久写入订单审计时间线）"
-            placeholder="请写明核对依据，例如：已在账号排查确认 Pro100 生效并关闭自动续费"
+            label="备注"
+            placeholder="填写核对依据"
             value={note}
             onChange={(e) => setNote(e.currentTarget.value)}
             minRows={2}
@@ -314,12 +290,11 @@ export function OrderManualVerdictModal({
           />
 
           <TextInput
-            label="操作员标识"
+            label="操作员"
             size="xs"
-            w={220}
+            w={200}
             value={operator}
             onChange={(e) => setOperator(e.currentTarget.value)}
-            placeholder="web-operator"
             disabled={busy}
           />
         </Stack>

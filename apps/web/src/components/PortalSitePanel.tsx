@@ -1,10 +1,9 @@
 import {
   ActionIcon,
   Alert,
-  Badge,
   Button,
   Group,
-  Paper,
+  SegmentedControl,
   SimpleGrid,
   Skeleton,
   Stack,
@@ -18,12 +17,9 @@ import {
   IconArrowUp,
   IconCheck,
   IconExternalLink,
-  IconLink,
   IconPlus,
   IconRefresh,
-  IconSpeakerphone,
   IconTrash,
-  IconWorld,
 } from "@tabler/icons-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -70,6 +66,7 @@ export function PortalSitePanel() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [lang, setLang] = useState<"zh" | "en">("zh");
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -195,38 +192,47 @@ export function PortalSitePanel() {
       });
       setForm(updated);
       setBaseline(updated);
-      setSavedMsg("门户站点配置已保存，刷新用户端 `/` 页面立即生效。");
+      setSavedMsg("门户配置已保存，刷新前台生效。");
     } catch (exc) {
-      setError(exc instanceof Error ? exc.message : "保存门户配置失败");
+      setError(exc instanceof Error ? exc.message : "保存失败");
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <Stack gap="md">
+    <Stack gap="lg">
       <AdminPageHeader
         title="门户配置"
         badge={
           isDirty ? (
-            <Badge size="sm" color="orange" variant="light">有未保存更改</Badge>
-          ) : form ? (
-            <Badge size="sm" color="teal" variant="light">已与线上同步</Badge>
+            <span className="ops-live-pill ops-live-pill--warn">
+              <span className="ops-pulse-dot" aria-hidden="true" />
+              未保存
+            </span>
           ) : null
         }
-        subtitle="管理客户自助充值页（/）的品牌名称、主视觉文案、购卡/客服外链与顶部公告栏；保存于 $GSS_CONFIG_DIR/portal-site.json。"
         actions={
           <>
+            <SegmentedControl
+              size="xs"
+              value={lang}
+              onChange={(v) => setLang(v as "zh" | "en")}
+              data={[
+                { value: "zh", label: "中文" },
+                { value: "en", label: "English" },
+              ]}
+            />
             <Button
               component="a"
               href="/"
               target="_blank"
               rel="noopener noreferrer"
               size="xs"
-              variant="light"
-              rightSection={<IconExternalLink size={14} />}
+              variant="default"
+              rightSection={<IconExternalLink size={13} />}
             >
-              预览用户门户
+              预览
             </Button>
             <Button
               size="xs"
@@ -235,7 +241,7 @@ export function PortalSitePanel() {
               loading={loading}
               onClick={() => void load()}
             >
-              重新加载
+              刷新
             </Button>
             <Button
               size="xs"
@@ -243,19 +249,19 @@ export function PortalSitePanel() {
               disabled={!form || !isDirty}
               onClick={() => void handleSave()}
             >
-              保存配置
+              保存
             </Button>
           </>
         }
       />
 
       {error && (
-        <Alert color="red" radius="md" icon={<IconAlertCircle size={16} />} title="操作失败" withCloseButton onClose={() => setError(null)}>
+        <Alert color="red" icon={<IconAlertCircle size={16} />} withCloseButton onClose={() => setError(null)}>
           {error}
         </Alert>
       )}
       {savedMsg && (
-        <Alert color="teal" radius="md" icon={<IconCheck size={16} />} withCloseButton onClose={() => setSavedMsg(null)}>
+        <Alert color="teal" icon={<IconCheck size={16} />} withCloseButton onClose={() => setSavedMsg(null)}>
           {savedMsg}
         </Alert>
       )}
@@ -263,237 +269,171 @@ export function PortalSitePanel() {
       {!form ? (
         <section className="ops-panel">
           <Stack gap="sm">
-            <Skeleton height={28} width="35%" />
-            <Skeleton height={90} />
-            <Skeleton height={90} />
+            <Skeleton height={24} width="30%" />
+            <Skeleton height={80} />
+            <Skeleton height={80} />
           </Stack>
         </section>
       ) : (
         <>
-          {/* 卡片 1：品牌与主视觉文案 */}
           <section className="ops-panel">
             <div className="ops-panel-head">
-              <div className="ops-panel-title-wrap">
-                <IconWorld size={16} stroke={1.9} />
-                <h3 className="ops-panel-title">品牌与主视觉文案</h3>
-              </div>
-              <span className="ops-panel-sub">支持中英文双语独立维护</span>
+              <h3 className="ops-panel-title">品牌与标题</h3>
+              <span className="ops-panel-sub">{lang === "zh" ? "中文" : "English"}</span>
             </div>
-            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
               <TextInput
-                label="品牌名（中文）"
-                value={form.brand_name}
-                onChange={(e) => setField("brand_name", e.currentTarget.value)}
+                label="品牌名"
+                value={lang === "zh" ? form.brand_name : form.brand_name_en}
+                onChange={(e) => setField(lang === "zh" ? "brand_name" : "brand_name_en", e.currentTarget.value)}
               />
               <TextInput
-                label="品牌名（English）"
-                value={form.brand_name_en}
-                onChange={(e) => setField("brand_name_en", e.currentTarget.value)}
+                label="主标题"
+                value={lang === "zh" ? form.hero_title : form.hero_title_en}
+                onChange={(e) => setField(lang === "zh" ? "hero_title" : "hero_title_en", e.currentTarget.value)}
               />
               <TextInput
-                label="主标题（中文）"
-                value={form.hero_title}
-                onChange={(e) => setField("hero_title", e.currentTarget.value)}
+                label="副标题 1"
+                value={lang === "zh" ? form.hero_subtitle_1 : form.hero_subtitle_1_en}
+                onChange={(e) => setField(lang === "zh" ? "hero_subtitle_1" : "hero_subtitle_1_en", e.currentTarget.value)}
               />
               <TextInput
-                label="主标题（English）"
-                value={form.hero_title_en}
-                onChange={(e) => setField("hero_title_en", e.currentTarget.value)}
+                label="副标题 2"
+                value={lang === "zh" ? form.hero_subtitle_2 : form.hero_subtitle_2_en}
+                onChange={(e) => setField(lang === "zh" ? "hero_subtitle_2" : "hero_subtitle_2_en", e.currentTarget.value)}
               />
               <TextInput
-                label="副标题 1（中文）"
-                value={form.hero_subtitle_1}
-                onChange={(e) => setField("hero_subtitle_1", e.currentTarget.value)}
-              />
-              <TextInput
-                label="副标题 1（English）"
-                value={form.hero_subtitle_1_en}
-                onChange={(e) => setField("hero_subtitle_1_en", e.currentTarget.value)}
-              />
-              <TextInput
-                label="副标题 2（中文）"
-                value={form.hero_subtitle_2}
-                onChange={(e) => setField("hero_subtitle_2", e.currentTarget.value)}
-              />
-              <TextInput
-                label="副标题 2（English）"
-                value={form.hero_subtitle_2_en}
-                onChange={(e) => setField("hero_subtitle_2_en", e.currentTarget.value)}
-              />
-              <TextInput
-                label="页脚标语（中文）"
-                value={form.footer_slogan}
-                onChange={(e) => setField("footer_slogan", e.currentTarget.value)}
-              />
-              <TextInput
-                label="页脚标语（English）"
-                value={form.footer_slogan_en}
-                onChange={(e) => setField("footer_slogan_en", e.currentTarget.value)}
+                label="页脚文案"
+                value={lang === "zh" ? form.footer_slogan : form.footer_slogan_en}
+                onChange={(e) => setField(lang === "zh" ? "footer_slogan" : "footer_slogan_en", e.currentTarget.value)}
               />
             </SimpleGrid>
           </section>
 
-          {/* 卡片 2：购卡外链、客服与价格说明 */}
           <section className="ops-panel">
             <div className="ops-panel-head">
-              <div className="ops-panel-title-wrap">
-                <IconLink size={16} stroke={1.9} />
-                <h3 className="ops-panel-title">购卡外链、客服与价格说明</h3>
-              </div>
-              <span className="ops-panel-sub">留空链接将自动隐藏对应入口</span>
+              <h3 className="ops-panel-title">链接与说明</h3>
+              <span className="ops-panel-sub">留空自动隐藏入口</span>
             </div>
-            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
               <TextInput
-                label="购卡 / 卡网链接（留空隐藏）"
+                label="购卡链接"
                 placeholder="https://example.com/cards"
                 value={form.card_shop_url}
                 onChange={(e) => setField("card_shop_url", e.currentTarget.value)}
               />
               <TextInput
-                label="客服链接（留空仅显示说明）"
+                label="客服链接"
                 placeholder="https://t.me/your_support"
                 value={form.support_url}
                 onChange={(e) => setField("support_url", e.currentTarget.value)}
               />
               <TextInput
-                label="购卡按钮文案（中文）"
-                value={form.card_shop_label}
-                onChange={(e) => setField("card_shop_label", e.currentTarget.value)}
+                label="购卡按钮文案"
+                value={lang === "zh" ? form.card_shop_label : form.card_shop_label_en}
+                onChange={(e) => setField(lang === "zh" ? "card_shop_label" : "card_shop_label_en", e.currentTarget.value)}
               />
               <TextInput
-                label="购卡按钮文案（English）"
-                value={form.card_shop_label_en}
-                onChange={(e) => setField("card_shop_label_en", e.currentTarget.value)}
-              />
-              <TextInput
-                label="客服按钮文案（中文）"
-                value={form.support_label}
-                onChange={(e) => setField("support_label", e.currentTarget.value)}
-              />
-              <TextInput
-                label="客服按钮文案（English）"
-                value={form.support_label_en}
-                onChange={(e) => setField("support_label_en", e.currentTarget.value)}
+                label="客服按钮文案"
+                value={lang === "zh" ? form.support_label : form.support_label_en}
+                onChange={(e) => setField(lang === "zh" ? "support_label" : "support_label_en", e.currentTarget.value)}
               />
               <Textarea
-                label="客服引导说明（中文）"
+                label="客服说明"
                 autosize
                 minRows={2}
-                value={form.support_note}
-                onChange={(e) => setField("support_note", e.currentTarget.value)}
+                value={lang === "zh" ? form.support_note : form.support_note_en}
+                onChange={(e) => setField(lang === "zh" ? "support_note" : "support_note_en", e.currentTarget.value)}
               />
               <Textarea
-                label="客服引导说明（English）"
+                label="参考价提示"
                 autosize
                 minRows={2}
-                value={form.support_note_en}
-                onChange={(e) => setField("support_note_en", e.currentTarget.value)}
-              />
-              <Textarea
-                label="参考价提示（中文）"
-                autosize
-                minRows={2}
-                value={form.price_note}
-                onChange={(e) => setField("price_note", e.currentTarget.value)}
-              />
-              <Textarea
-                label="参考价提示（English）"
-                autosize
-                minRows={2}
-                value={form.price_note_en}
-                onChange={(e) => setField("price_note_en", e.currentTarget.value)}
+                value={lang === "zh" ? form.price_note : form.price_note_en}
+                onChange={(e) => setField(lang === "zh" ? "price_note" : "price_note_en", e.currentTarget.value)}
               />
             </SimpleGrid>
           </section>
 
-          {/* 卡片 3：顶部公告栏 */}
           <section className="ops-panel">
             <div className="ops-panel-head">
               <div className="ops-panel-title-wrap">
-                <IconSpeakerphone size={16} stroke={1.9} />
-                <h3 className="ops-panel-title">顶部公告栏</h3>
-                <Badge size="xs" color="gray" variant="light">{form.announcements.length} 条</Badge>
+                <h3 className="ops-panel-title">顶部公告</h3>
+                <span className="ops-panel-sub">{form.announcements.length} 条</span>
               </div>
-              <Button size="xs" variant="light" leftSection={<IconPlus size={14} />} onClick={addAnnouncement}>
-                新增公告
+              <Button size="xs" variant="default" leftSection={<IconPlus size={14} />} onClick={addAnnouncement}>
+                新增
               </Button>
             </div>
 
             {form.announcements.length === 0 ? (
-              <Text size="sm" c="dimmed" py="md" ta="center">
-                暂无公告，点击右上角「新增公告」添加。
-              </Text>
+              <Text size="sm" c="dimmed" py="md" ta="center">暂无公告</Text>
             ) : (
-              <Stack gap="sm">
+              <div className="ops-list-divide">
                 {form.announcements.map((item, idx) => (
-                  <Paper key={`${item.id}-${idx}`} withBorder radius="md" p="sm">
-                    <Stack gap="xs">
-                      <Group justify="space-between" align="center">
-                        <Text size="xs" fw={600} c="dimmed">公告 #{idx + 1}</Text>
-                        <Group gap={4}>
-                          <ActionIcon
-                            size="sm"
-                            variant="subtle"
-                            disabled={idx === 0}
-                            aria-label="上移公告"
-                            onClick={() => moveAnnouncement(idx, -1)}
-                          >
-                            <IconArrowUp size={14} />
-                          </ActionIcon>
-                          <ActionIcon
-                            size="sm"
-                            variant="subtle"
-                            disabled={idx === form.announcements.length - 1}
-                            aria-label="下移公告"
-                            onClick={() => moveAnnouncement(idx, 1)}
-                          >
-                            <IconArrowDown size={14} />
-                          </ActionIcon>
-                          <ActionIcon
-                            size="sm"
-                            variant="subtle"
-                            color="red"
-                            aria-label="删除公告"
-                            onClick={() => removeAnnouncement(idx)}
-                          >
-                            <IconTrash size={14} />
-                          </ActionIcon>
-                        </Group>
-                      </Group>
-                      <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
-                        <TextInput
-                          size="xs"
-                          label="中文内容"
-                          value={item.text}
-                          onChange={(e) => updateAnnouncement(idx, { text: e.currentTarget.value })}
-                        />
-                        <TextInput
-                          size="xs"
-                          label="English"
-                          value={item.text_en}
-                          onChange={(e) => updateAnnouncement(idx, { text_en: e.currentTarget.value })}
-                        />
-                      </SimpleGrid>
-                    </Stack>
-                  </Paper>
+                  <Group key={`${item.id}-${idx}`} gap="xs" py="sm" align="center" wrap="nowrap">
+                    <Text size="xs" c="dimmed" w={22} style={{ fontVariantNumeric: "tabular-nums" }}>
+                      {idx + 1}
+                    </Text>
+                    <TextInput
+                      size="sm"
+                      style={{ flex: 1 }}
+                      placeholder={lang === "zh" ? "输入中文公告" : "Enter English announcement"}
+                      value={lang === "zh" ? item.text : item.text_en}
+                      onChange={(e) =>
+                        updateAnnouncement(
+                          idx,
+                          lang === "zh" ? { text: e.currentTarget.value } : { text_en: e.currentTarget.value },
+                        )
+                      }
+                    />
+                    <ActionIcon
+                      size="sm"
+                      variant="subtle"
+                      color="gray"
+                      disabled={idx === 0}
+                      aria-label="上移"
+                      onClick={() => moveAnnouncement(idx, -1)}
+                    >
+                      <IconArrowUp size={14} />
+                    </ActionIcon>
+                    <ActionIcon
+                      size="sm"
+                      variant="subtle"
+                      color="gray"
+                      disabled={idx === form.announcements.length - 1}
+                      aria-label="下移"
+                      onClick={() => moveAnnouncement(idx, 1)}
+                    >
+                      <IconArrowDown size={14} />
+                    </ActionIcon>
+                    <ActionIcon
+                      size="sm"
+                      variant="subtle"
+                      color="red"
+                      aria-label="删除"
+                      onClick={() => removeAnnouncement(idx)}
+                    >
+                      <IconTrash size={14} />
+                    </ActionIcon>
+                  </Group>
                 ))}
-              </Stack>
+              </div>
             )}
           </section>
 
-          {/* 吸底未保存更改条 */}
           {isDirty && (
             <div className="ops-sticky-save" role="status">
               <div className="ops-sticky-save-left">
                 <span className="ops-dirty-dot" aria-hidden="true" />
-                <span>门户站点配置有未保存的更改</span>
+                <span>有未保存的更改</span>
               </div>
               <Group gap="xs">
                 <Button size="xs" variant="default" disabled={saving} onClick={handleDiscard}>
-                  放弃更改
+                  放弃
                 </Button>
                 <Button size="xs" loading={saving} onClick={() => void handleSave()}>
-                  保存并生效
+                  保存
                 </Button>
               </Group>
             </div>

@@ -1,8 +1,8 @@
 import {
-  Alert, Badge, Button, Card, Group, Loader, Paper, Progress, SimpleGrid, Stack, Text, ThemeIcon, Title,
+  Alert, Badge, Button, Group, Loader, Progress, Stack, Text, ThemeIcon,
 } from "@mantine/core";
 import {
-  IconActivity, IconAlertTriangle, IconCheck, IconClock, IconExternalLink, IconShieldCheck, IconX,
+  IconAlertTriangle, IconCheck, IconClock, IconExternalLink, IconShieldCheck, IconX,
 } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -153,197 +153,127 @@ export function QuickPayJobCard({
 
   const currentTag = STEP_TAG_LABEL[flow.currentStepId];
 
+  const isSuccess = job.status === "succeeded";
+
   return (
-    <Card withBorder radius="lg" p="lg" className="workspace-panel">
+    <section className="ops-panel">
       <Stack gap="md">
-        {/* 顶部标题、进度百分比与耗时/ETA */}
-        <Group justify="space-between" align="flex-start" wrap="wrap" gap="xs">
-          <div>
-            <Group gap="xs" align="center" wrap="wrap">
-              <Title order={3}>{headerTitle}</Title>
-              <Badge size="lg" variant="filled" color={flow.color}>
-                {flow.percent}%
-              </Badge>
-            </Group>
-            <Group gap="xs" mt={6} wrap="wrap">
-              {flow.elapsedSeconds !== null && (
-                <Badge size="sm" variant="light" color="gray" leftSection={<IconClock size={12} />}>
-                  已耗时 {formatSecondsBrief(flow.elapsedSeconds)}
-                </Badge>
-              )}
-              <Badge
-                size="sm"
-                variant="light"
-                color={flow.color === "red" ? "red" : flow.color === "green" ? "green" : "blue"}
-              >
-                {flow.etaText}
-              </Badge>
-            </Group>
-          </div>
-
-          <Group gap="xs" wrap="wrap">
-            {streamMode === "sse" && <Badge color="teal" variant="dot">SSE 实时推送</Badge>}
-            {streamMode === "fallback" && <Badge color="gray" variant="light">快照补齐中</Badge>}
-            {job.status === "queued" && job.queue_position != null && (
-              <Badge color="cyan" variant="light">排队第 {job.queue_position} 位</Badge>
+        {isSuccess ? (
+          <div className="ops-success-banner" role="status">
+            <span className="ops-success-pop" aria-hidden="true">
+              <IconCheck size={18} stroke={2.6} />
+            </span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <Text size="md" fw={650}>
+                {debugOnly || job.stage === "checkout_created" ? "建单完成" : "充值完成"}
+              </Text>
+              <Text size="xs" c="dimmed">
+                {job.stage === "checkout_created" ? "仅建单，未提交付款。" : job.message || "订阅已到账。"}
+                {flow.elapsedSeconds !== null ? ` · 耗时 ${formatSecondsBrief(flow.elapsedSeconds)}` : ""}
+              </Text>
+            </div>
+            {job.amount && (
+              <Text size="md" fw={650} style={{ fontVariantNumeric: "tabular-nums" }}>
+                {job.amount} {job.currency}
+              </Text>
             )}
-            <Badge color={flow.color} variant="outline">{job.status}</Badge>
-          </Group>
-        </Group>
+          </div>
+        ) : (
+          <>
+            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+              <Group gap="xs" align="center" wrap="wrap">
+                {running && <Loader size={14} />}
+                <Text fw={650} size="md">{headerTitle}</Text>
+                <span className="ops-panel-sub">{flow.percent}%</span>
+              </Group>
 
-        {/* 0-100% 业务总进度条 */}
-        <Progress
-          value={flow.percent}
-          color={flow.color}
-          size="lg"
-          radius="xl"
-          animated={flow.animated}
-          striped={flow.animated}
-        />
+              <Group gap="xs" wrap="wrap">
+                {flow.elapsedSeconds !== null && (
+                  <span className="ledger-duration">
+                    <IconClock size={12} />
+                    {formatSecondsBrief(flow.elapsedSeconds)}
+                  </span>
+                )}
+                <span className="ops-panel-sub">{flow.etaText}</span>
+                {job.status === "queued" && job.queue_position != null && (
+                  <Badge color="blue" variant="light" size="xs">排队 #{job.queue_position}</Badge>
+                )}
+                {streamMode === "fallback" && <Badge color="gray" variant="light" size="xs">同步中</Badge>}
+              </Group>
+            </Group>
 
-        {/* 实时执行状态条：醒目展示当前所处业务流程 + 正在干什么具体事情 */}
-        <Paper
-          withBorder
-          radius="md"
-          p="xs"
-          style={{
-            background: flow.color === "red"
-              ? "rgba(250, 82, 82, 0.06)"
-              : flow.color === "green"
-                ? "rgba(64, 192, 87, 0.06)"
-                : flow.color === "orange"
-                  ? "rgba(253, 126, 20, 0.06)"
-                  : "var(--studio-tint)",
-          }}
+            <Progress
+              value={flow.percent}
+              color={flow.color}
+              size="sm"
+              radius="xl"
+              animated={flow.animated}
+            />
+          </>
+        )}
+
+        <div
+          className="ops-step-strip"
+          style={{ gridTemplateColumns: `repeat(${flow.totalSteps}, minmax(0, 1fr))` }}
         >
-          <Group gap="xs" align="center" wrap="wrap">
-            {running ? <Loader size={14} color="blue" /> : <IconActivity size={15} />}
-            <Badge size="xs" variant="filled" color={currentTag.color}>
-              {currentTag.text}
-            </Badge>
-            <Text size="xs" fw={600}>{flow.currentSubstageLabel}</Text>
-            <Text size="xs" c="dimmed">· {flow.currentActionText}</Text>
-          </Group>
-        </Paper>
-
-        {/* 精简核心业务大步骤：建单 -> 支付 -> 取消连续订阅（按实际模式动态 1~3 步） */}
-        <SimpleGrid cols={{ base: 1, sm: flow.totalSteps }} spacing="xs">
           {flow.steps.map((step) => {
             const timing = formatStepTiming(step.elapsedMs);
-            const borderColor = step.status === "failed"
-              ? "var(--mantine-color-red-5)"
-              : step.status === "active"
-                ? "var(--studio-brand)"
-                : step.status === "paused"
-                  ? "var(--mantine-color-orange-5)"
-                  : step.status === "done"
-                    ? "var(--mantine-color-green-5)"
-                    : undefined;
-            const bgColor = step.status === "failed"
-              ? "rgba(250, 82, 82, 0.06)"
-              : step.status === "active"
-                ? "var(--studio-tint)"
-                : step.status === "paused"
-                  ? "rgba(253, 126, 20, 0.06)"
-                  : undefined;
-
             return (
-              <Paper
-                key={step.id}
-                withBorder
-                radius="md"
-                p="sm"
-                style={{
-                  borderColor,
-                  background: bgColor,
-                  opacity: step.status === "pending" ? 0.65 : 1,
-                }}
-              >
-                <Group gap="xs" align="flex-start" wrap="nowrap">
-                  <StepIcon step={step} />
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <Group justify="space-between" gap={6} wrap="nowrap">
-                      <Text size="sm" fw={650} truncate>
-                        {step.index}. {step.title}
-                      </Text>
-                      {timing && (
-                        <Badge size="xs" variant="light" color="gray" style={{ flexShrink: 0 }}>
-                          {timing}
-                        </Badge>
-                      )}
-                    </Group>
-                    <Text
-                      size="xs"
-                      c={step.status === "failed" ? "red" : step.status === "paused" ? "orange.7" : "dimmed"}
-                      mt={4}
-                    >
-                      {step.status === "failed"
-                        ? `中断于：${step.substageLabel || step.title}`
-                        : step.status === "active" || step.status === "paused"
-                          ? (step.actionText || step.shortDesc)
-                          : step.status === "done"
-                            ? "已完成"
-                            : step.shortDesc}
-                    </Text>
-                  </div>
-                </Group>
-              </Paper>
+              <div key={step.id} className={`ops-step-cell ops-step-cell--${step.status}`}>
+                <StepIcon step={step} />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <Group justify="space-between" gap={6} wrap="nowrap">
+                    <Text size="sm" fw={600} truncate>{step.title}</Text>
+                    {timing && <span className="ops-panel-sub">{timing}</span>}
+                  </Group>
+                  <Text
+                    size="xs"
+                    c={step.status === "failed" ? "red" : step.status === "paused" ? "orange.7" : "dimmed"}
+                    mt={2}
+                  >
+                    {step.status === "failed"
+                      ? `中断于 ${step.substageLabel || step.title}`
+                      : step.status === "active" || step.status === "paused"
+                        ? (step.actionText || step.shortDesc)
+                        : step.status === "done"
+                          ? "已完成"
+                          : step.shortDesc}
+                  </Text>
+                </div>
+              </div>
             );
           })}
-        </SimpleGrid>
+        </div>
 
         {failureSlot}
 
-        <Group gap="lg" wrap="wrap">
+        <Group gap="md" wrap="wrap">
           <Group gap={4}>
-            <Text size="sm">作业：</Text>
-            <CopyIdBadge value={job.job_id} prefixLength={14} />
+            <Text size="xs" c="dimmed">任务</Text>
+            <CopyIdBadge value={job.job_id} prefixLength={12} />
           </Group>
           {job.order_id && (
             <Group gap={4}>
-              <Text size="sm">订单：</Text>
-              <CopyIdBadge value={job.order_id} prefixLength={14} />
+              <Text size="xs" c="dimmed">订单</Text>
+              <CopyIdBadge value={job.order_id} prefixLength={12} />
             </Group>
           )}
-          {job.amount && (
-            <Text size="sm">金额：<strong>{job.amount} {job.currency}</strong></Text>
+          {!isSuccess && job.amount && (
+            <Text size="xs" c="dimmed">
+              金额 <Text span fw={600} c="var(--studio-ink)">{job.amount} {job.currency}</Text>
+            </Text>
           )}
-          {job.purchase_attempt_id && (
-            <Group gap={4}>
-              <Text size="sm">尝试：</Text>
-              <CopyIdBadge value={job.purchase_attempt_id} prefixLength={14} />
-            </Group>
-          )}
-          {job.auto_renew_status === "canceled" && <Badge color="green">自动续费已关闭</Badge>}
-          {job.auto_renew_status === "manual_required" && <Badge color="orange">自动续费待人工处理</Badge>}
+          {job.auto_renew_status === "canceled" && <Badge color="green" variant="light" size="xs">已关续费</Badge>}
+          {job.auto_renew_status === "manual_required" && <Badge color="orange" variant="light" size="xs">需手动关续费</Badge>}
         </Group>
 
-        {job.timings_ms && Object.keys(job.timings_ms).length > 0 && (
-          <Group gap="xs" wrap="wrap">
-            {Object.entries(TIMING_LABEL).map(([key, label]) => {
-              const value = job.timings_ms?.[key];
-              return value === undefined ? null : (
-                <Badge key={key} variant="light" color="gray">{label} {value} ms</Badge>
-              );
-            })}
-          </Group>
-        )}
-
-        {job.status === "succeeded" && (
-          <Alert color="green" icon={<IconCheck size={18} />}>
-            {job.stage === "checkout_created" ? "仅建单完成，未提交付款。" : job.message || "充值成功，订阅已到账。"}
-          </Alert>
-        )}
-
         {job.status === "requires_action" && (
-          <Alert color="orange" title="需要持卡人或本人在浏览器完成验证">
+          <Alert color="orange" title="需要完成验证">
             <Stack gap="xs">
               <Text size="sm">
-                {job.next_action?.message
-                  || job.message
-                  || "发卡行或上游要求完成 3DS / 官方确认；请勿重复扣款，验证完成后点击下方只读核验。"}
+                {job.next_action?.message || job.message || "请在浏览器完成验证，完成后点击核验结果，切勿重复付款。"}
               </Text>
-              <Group gap="sm">
+              <Group gap="xs">
                 {job.next_action?.redirect_url && (
                   <Button
                     component="a"
@@ -355,18 +285,17 @@ export function QuickPayJobCard({
                     color="orange"
                     leftSection={<IconExternalLink size={14} />}
                   >
-                    打开验证页面
+                    打开验证页
                   </Button>
                 )}
                 <Button
                   size="xs"
-                  variant="light"
-                  color="blue"
+                  variant="default"
                   loading={reconcilingJob}
                   leftSection={<IconShieldCheck size={14} />}
                   onClick={onActionReconcile}
                 >
-                  我已完成验证，只读核验结果
+                  我已完成，核验结果
                 </Button>
               </Group>
             </Stack>
@@ -374,60 +303,76 @@ export function QuickPayJobCard({
         )}
 
         {job.status === "paid_pending_delivery" && (
-          <Alert color="orange" title="已扣款，等待订阅权益到账">
-            付款已成功，正在等待上游同步订阅权益。后台自动对账器会持续只读复核，请保留订单号、切勿重复付款。
+          <Alert color="orange" title="已扣款，等待到账">
+            系统会自动复核，请保留订单号，切勿重复付款。
           </Alert>
         )}
 
         {job.status === "unknown" && (
-          <Alert color="orange" title="扣款结果待核对（已自动加锁）" icon={<IconX size={18} />}>
-            在支付阶段未收到明确结果，系统已自动锁定该账号防止重复扣款。请前往「资金锁与对账」点击「只读对账」或核对银行账单。
+          <Alert color="orange" title="扣款待核对（已锁定）" icon={<IconX size={16} />}>
+            未收到明确结果，账号已自动锁定。请前往「资金对账」核对或确认账单。
           </Alert>
         )}
 
-        {/* 实时执行流水：逐条显示具体在哪个流程、干了什么事情 */}
-        {job.events && job.events.length > 0 && (
-          <Paper withBorder radius="md" p="xs">
-            <Stack gap={6}>
-              <Text size="xs" fw={600} c="dimmed">
-                实时执行流水（最近 {Math.min(job.events.length, 12)} 步）
-              </Text>
-              {job.events.slice(-12).map((event, index) => {
-                const isFailEvent = event.stage === "failed" || event.state === "failed";
-                const meta = SUBSTAGE_DETAIL[event.stage];
-                const stepId: FlowStepId = isFailEvent
-                  ? flow.currentStepId
-                  : (meta?.step ?? "checkout");
-                const tag = STEP_TAG_LABEL[stepId];
-                const title = isFailEvent
-                  ? `中断于「${flow.currentStepTitle}」· ${flow.currentSubstageLabel}`
-                  : (meta?.label || event.stage);
-                const detail = isFailEvent
-                  ? flow.currentActionText
-                  : (meta?.action || (event.message && event.message !== event.stage ? event.message : ""));
-                return (
-                  <Group key={`${event.created_at}-${index}`} gap={6} wrap="wrap" align="center">
-                    <Text size="xs" c="dimmed" style={{ fontVariantNumeric: "tabular-nums" }}>
-                      {new Date(event.created_at).toLocaleTimeString()}
-                    </Text>
-                    <Badge size="xs" variant="light" color={isFailEvent ? "red" : tag.color}>
-                      {tag.text}
-                    </Badge>
-                    <Text size="xs" fw={500} c={isFailEvent ? "red" : undefined}>
-                      {title}
-                    </Text>
-                    {detail && (
-                      <Text size="xs" c={isFailEvent ? "red" : "dimmed"}>
-                        — {detail}
-                      </Text>
-                    )}
-                  </Group>
-                );
-              })}
+        {(Boolean(job.events && job.events.length > 0) || Boolean(job.timings_ms && Object.keys(job.timings_ms).length > 0)) && (
+          <details className="ops-disclosure" open={running || job.status === "failed"}>
+            <summary>
+              执行记录{job.events?.length ? ` (${Math.min(job.events.length, 12)})` : ""}
+              {currentTag && running ? ` · ${currentTag.text}` : ""}
+            </summary>
+            <Stack gap="sm" className="ops-disclosure-body">
+              {job.timings_ms && Object.keys(job.timings_ms).length > 0 && (
+                <Group gap={6} wrap="wrap">
+                  {Object.entries(TIMING_LABEL).map(([key, label]) => {
+                    const value = job.timings_ms?.[key];
+                    return value === undefined ? null : (
+                      <Badge key={key} size="xs" variant="light" color="gray">
+                        {label} {formatStepTiming(value)}
+                      </Badge>
+                    );
+                  })}
+                </Group>
+              )}
+              {job.events && job.events.length > 0 && (
+                <Stack gap={6}>
+                  {job.events.slice(-12).map((event, index) => {
+                    const isFailEvent = event.stage === "failed" || event.state === "failed";
+                    const meta = SUBSTAGE_DETAIL[event.stage];
+                    const stepId: FlowStepId = isFailEvent
+                      ? flow.currentStepId
+                      : (meta?.step ?? "checkout");
+                    const tag = STEP_TAG_LABEL[stepId];
+                    const title = isFailEvent
+                      ? `${flow.currentStepTitle} · ${flow.currentSubstageLabel}`
+                      : (meta?.label || event.stage);
+                    const detail = isFailEvent
+                      ? flow.currentActionText
+                      : (meta?.action || (event.message && event.message !== event.stage ? event.message : ""));
+                    return (
+                      <Group key={`${event.created_at}-${index}`} gap={6} wrap="wrap" align="center">
+                        <Text size="xs" c="dimmed" style={{ fontVariantNumeric: "tabular-nums" }}>
+                          {new Date(event.created_at).toLocaleTimeString()}
+                        </Text>
+                        <Badge size="xs" variant="light" color={isFailEvent ? "red" : tag.color}>
+                          {tag.text}
+                        </Badge>
+                        <Text size="xs" fw={500} c={isFailEvent ? "red" : undefined}>
+                          {title}
+                        </Text>
+                        {detail && (
+                          <Text size="xs" c={isFailEvent ? "red" : "dimmed"}>
+                            — {detail}
+                          </Text>
+                        )}
+                      </Group>
+                    );
+                  })}
+                </Stack>
+              )}
             </Stack>
-          </Paper>
+          </details>
         )}
       </Stack>
-    </Card>
+    </section>
   );
 }

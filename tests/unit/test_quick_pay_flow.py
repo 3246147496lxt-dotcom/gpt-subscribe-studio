@@ -259,3 +259,182 @@ def test_orders_table_persists_exit_country_on_upsert():
     reloaded = db.get_order_by_id(order.id)
     assert reloaded is not None
     assert reloaded[1].exit_country == "PH"
+
+
+def test_quick_pay_plus_auto_confirms_strictly_lower_tax_quote(monkeypatch):
+    seen = []
+
+    async def create_order(payload, key, progress=None):
+        return SimpleNamespace(id="order-plus-drop", purchase_attempt_id="pa_drop",
+                               amount="1100.00", currency="PHP")
+
+    async def bind(order_id, payload):
+        seen.append((payload.expected_amount, payload.expected_currency))
+        if len(seen) == 1:
+            return {
+                "state": "pending",
+                "stage": "checkout",
+                "payment_status": "unpaid",
+                "message": "账单税费已更新，请确认当前应付金额后再提交付款",
+                "order": {"amount": "982.14", "currency": "PHP"},
+            }
+        return {
+            "state": "paid",
+            "stage": "payment",
+            "payment_status": "succeeded",
+            "delivery_status": "delivered",
+            "amount": "982.14",
+            "message": "Plus 订阅已生效",
+        }
+
+    monkeypatch.setattr(order_flow.orders, "_create_order", create_order)
+    monkeypatch.setattr(order_flow.protocol_cards, "bind_and_pay_protocol", bind)
+    req = _payload(debug=False)
+    job, _ = order_flow._reserve_job(req, "plus-tax-drop-key", "test-owner")
+    result = asyncio.run(order_flow.run_quick_pay(job.id, req, "plus-tax-drop-key"))
+    assert result.status == "succeeded"
+    assert result.amount == "982.14"
+    assert seen == [("1100.00", "PHP"), ("982.14", "PHP")]
+
+
+@pytest.mark.parametrize("new_amount", ["1200.00", "0"])
+def test_quick_pay_plus_never_auto_confirms_higher_or_zero_tax_quote(monkeypatch, new_amount):
+    seen = []
+
+    async def create_order(payload, key, progress=None):
+        return SimpleNamespace(id=f"order-plus-{new_amount}", purchase_attempt_id="pa_hi",
+                               amount="1100.00", currency="PHP")
+
+    async def bind(order_id, payload):
+        seen.append(payload.expected_amount)
+        return {
+            "state": "pending",
+            "stage": "checkout",
+            "payment_status": "unpaid",
+            "message": "账单税费已更新，请确认当前应付金额后再提交付款",
+            "order": {"amount": new_amount, "currency": "PHP"},
+        }
+
+    monkeypatch.setattr(order_flow.orders, "_create_order", create_order)
+    monkeypatch.setattr(order_flow.protocol_cards, "bind_and_pay_protocol", bind)
+    req = _payload(debug=False)
+    job, _ = order_flow._reserve_job(req, f"plus-tax-block-{new_amount}", "test-owner")
+    result = asyncio.run(order_flow.run_quick_pay(job.id, req, f"plus-tax-block-{new_amount}"))
+    assert result.status == "failed"
+    assert seen == ["1100.00"]
+
+
+def test_pay_order_protocol_reconciles_lower_tax_quote_and_blocks_increase_cleanly(monkeypatch):
+    from decimal import Decimal
+    from gss_contracts import Mode, Order, OrderStatus, Plan
+    from gss_contracts.adapter import PaymentReceiptEvidence
+    from gss_core.plus_har_protocol import PlusHarProtocol
+    from gss_core.stripe_protocol import PaymentOutcome
+    from gss_core.vault import OrderSecrets, vault
+    from gss_api.routers import orders as orders_router
+    from gss_api.store import store
+
+    def _make_order(oid_suffix: str, initial_amount: Decimal):
+        order = Order(
+            idempotency_key=f"proto-quote-{oid_suffix}",
+            purchase_attempt_id=f"pa_proto_{oid_suffix}",
+            plan=Plan.PRO_LITE,
+            billing_country="US",
+            mode=Mode(),
+            status=OrderStatus.AWAITING_PAYMENT,
+            amount=initial_amount,
+        )
+        store.orders[order.id] = order
+        view = store.view(order.id)
+        view.checkout_url = f"https://chatgpt.com/checkout/openai_llc/oaics_{oid_suffix}"
+        view.checkout_session_id = f"oaics_{oid_suffix}"
+        view.checkout_kind = "custom"
+        view.publishable_key = "pk_live_fixture"
+        view.amount = str(initial_amount)
+        view.currency = "PHP"
+        view.payment_status = "unpaid"
+        view.delivery_status = "pending"
+        vault.put(order.id, OrderSecrets(
+            session='{"accessToken": "tok"}',
+            account_id="acct_fixture",
+            checkout_session_id=f"oaics_{oid_suffix}",
+            publishable_key="pk_live_fixture",
+            exit_country="PH",
+        ))
+        return order, view
+
+    async def _verified_ok(order, view):
+        view.delivery_status = "delivered"
+        view.status_summary = "扣款成功，订阅已生效"
+        return True
+
+    monkeypatch.setattr(orders_router, "_verify_after_payment", _verified_ok)
+    monkeypatch.setattr(orders_router, "_verified_order_billing", lambda *a, **kw: None)
+
+    # Case 1: tax drop (6490.00 -> 5794.64 PHP) is accepted and reconciled into order/view/receipt.
+    order_drop, view_drop = _make_order("drop", Decimal("6490.00"))
+
+    class FakeHarDrop(PlusHarProtocol):
+        def pay_from_url(self):
+            assert self.allow_lower_quote is True
+            assert self.receipt_expected_minor == 649000
+            self.amount_minor = 579464
+            stopped = self._quote_guard()
+            assert stopped is None
+            assert self.receipt_expected_minor == 579464
+            self.confirmation_started = True
+            self.intent_id = "pi_3TaxDropOk"
+            self.receipt_evidence = PaymentReceiptEvidence(
+                checkout_id=self.checkout_id,
+                payment_id="pi_3TaxDropOk",
+                amount=Decimal("5794.64"),
+                currency="PHP",
+            )
+            return PaymentOutcome(
+                state="paid",
+                intent_id="pi_3TaxDropOk",
+                intent_status="succeeded",
+                message="Pro Lite 订阅已生效",
+                raw={},
+            )
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(orders_router, "PlusHarProtocol", FakeHarDrop)
+    req = _payload(debug=False)
+    out_drop = asyncio.run(orders_router.pay_order_protocol(
+        order_drop.id,
+        orders_router.ProtocolPayRequest(card=req.card, billing=req.billing),
+    ))
+    assert out_drop.state == "paid"
+    assert out_drop.payment_status == "succeeded"
+    assert view_drop.amount == "5794.64"
+    assert order_drop.amount == Decimal("5794.64")
+    assert view_drop.tax_delta == "695.36"
+
+    # Case 2: tax increase (5794.64 -> 6490.00 PHP) pauses pre-confirm and fails cleanly without unknown lock.
+    order_inc, view_inc = _make_order("inc", Decimal("5794.64"))
+
+    class FakeHarIncrease(PlusHarProtocol):
+        def pay_from_url(self):
+            assert self.allow_lower_quote is True
+            assert self.receipt_expected_minor == 579464
+            self.amount_minor = 649000
+            stopped = self._quote_guard()
+            assert stopped is not None
+            return stopped
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(orders_router, "PlusHarProtocol", FakeHarIncrease)
+    out_inc = asyncio.run(orders_router.pay_order_protocol(
+        order_inc.id,
+        orders_router.ProtocolPayRequest(card=req.card, billing=req.billing),
+    ))
+    assert out_inc.state == "failed"
+    assert out_inc.code == "quote_changed"
+    assert order_inc.status is OrderStatus.FAILED
+    assert view_inc.payment_status == "failed"
+    assert view_inc.amount == "5794.64"

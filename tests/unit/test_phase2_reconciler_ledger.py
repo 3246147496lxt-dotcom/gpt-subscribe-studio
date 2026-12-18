@@ -695,3 +695,79 @@ def test_manual_verdict_endpoint_handles_delivered_failed_refunded_and_safety_gu
         # Verify audit events were recorded
         evs = client.get("/api/orders/ord-manual-verifying/events").json()
         assert any(ev["stage"] == "manual_verdict" and "ops-admin" in ev["message"] for ev in evs)
+
+
+def test_reconciler_probes_personal_pro_lite_cs_live_read_only(monkeypatch, _isolated_phase2):
+    from decimal import Decimal
+    from gss_core.chatgpt import ChatGPTClient
+
+    db, store = _isolated_phase2
+    monkeypatch.setattr(reconciler.orders, "use_fake_adapters", lambda: False)
+
+    # Case 1: paid Stripe poll resolves lock after entitlement verification.
+    order, view = _seed_order(
+        store,
+        order_id="ord-prolite-cs-paid",
+        plan=Plan.PRO_LITE,
+        status=OrderStatus.UNKNOWN,
+        payment_status="processing",
+        fingerprint="fp-prolite-paid",
+    )
+    order.amount = Decimal("86365")
+    view.amount = "86365"
+    view.currency = "CLP"
+    view.checkout_session_id = "cs_live_rec1"
+    view.publishable_key = "pk_test_rec1"
+    store.persist(order.id)
+    lock = locks.hold_order_unknown(order.id, job_id="job-prolite-paid")
+    vault.put(order.id, OrderSecrets(session="", checkout_session_id="cs_live_rec1", publishable_key="pk_test_rec1"))
+
+    monkeypatch.setattr(
+        ChatGPTClient,
+        "poll_payment_page",
+        lambda self, **kw: {
+            "id": "cs_live_rec1",
+            "payment_status": "paid",
+            "currency": "clp",
+            "payment_intent": {"id": "pi_rec1", "object": "payment_intent", "status": "succeeded", "amount": 86365, "currency": "clp"},
+        },
+    )
+
+    async def fake_verify(ord_obj, v_obj):
+        ord_obj.status = OrderStatus.DELIVERED
+        v_obj.delivery_status = "delivered"
+        store.persist(ord_obj.id)
+        return True
+
+    monkeypatch.setattr(reconciler.orders, "_verify_after_payment", fake_verify)
+    try:
+        res = asyncio.run(reconciler.reconcile_lock(lock["id"], force=True))
+    finally:
+        vault.drop(order.id)
+    assert res["outcome"] == "resolved_delivered"
+    assert res["lock_state"] == "resolved"
+
+    # Case 2: unpaid poll must keep held lock.
+    order2, view2 = _seed_order(
+        store,
+        order_id="ord-prolite-cs-unpaid",
+        plan=Plan.PRO_LITE,
+        status=OrderStatus.UNKNOWN,
+        payment_status="processing",
+        fingerprint="fp-prolite-unpaid",
+    )
+    order2.amount = Decimal("86365")
+    view2.amount = "86365"
+    view2.currency = "CLP"
+    view2.checkout_session_id = "cs_live_rec2"
+    view2.publishable_key = "pk_test_rec2"
+    store.persist(order2.id)
+    lock2 = locks.hold_order_unknown(order2.id, job_id="job-prolite-unpaid")
+    vault.put(order2.id, OrderSecrets(session="", checkout_session_id="cs_live_rec2", publishable_key="pk_test_rec2"))
+    monkeypatch.setattr(ChatGPTClient, "poll_payment_page", lambda self, **kw: {"id": "cs_live_rec2", "payment_status": "unpaid"})
+    try:
+        res2 = asyncio.run(reconciler.reconcile_lock(lock2["id"], force=True))
+    finally:
+        vault.drop(order2.id)
+    assert res2["lock_state"] == "held"
+    assert res2["outcome"] != "resolved_delivered"

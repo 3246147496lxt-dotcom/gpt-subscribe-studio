@@ -14,6 +14,7 @@ import time
 import uuid
 import weakref
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, Optional
 
 from fastapi import HTTPException
@@ -783,6 +784,38 @@ async def run_quick_pay(job_id: str, payload: QuickPayRequest, idempotency_key: 
                     expected_currency=str(order.currency or ""),
                 )
                 result = await protocol_cards.bind_and_pay_protocol(order.id, bind_payload)
+                if (
+                    str(result.get("state") or "") == "pending"
+                    and str(result.get("stage") or "") == "checkout"
+                    and str(result.get("payment_status") or "") == "unpaid"
+                ):
+                    updated_order = result.get("order") if isinstance(result.get("order"), dict) else {}
+                    new_amt_raw = updated_order.get("amount") or getattr(view, "amount", None)
+                    new_cur = str(updated_order.get("currency") or getattr(view, "currency", "") or "").upper()
+                    old_cur = str(bind_payload.expected_currency or "").upper()
+                    try:
+                        old_amt = Decimal(str(bind_payload.expected_amount))
+                        new_amt = Decimal(str(new_amt_raw))
+                    except (InvalidOperation, TypeError, ValueError):
+                        old_amt = new_amt = None
+                    if (
+                        old_amt is not None and new_amt is not None
+                        and new_amt.is_finite() and old_amt.is_finite()
+                        and new_amt > 0 and new_amt < old_amt
+                        and new_cur and new_cur == old_cur
+                    ):
+                        logger.info(
+                            "quick_pay_plus_quote_reduced job=%s order=%s before=%s after=%s currency=%s",
+                            job.id, order.id, old_amt, new_amt, new_cur,
+                        )
+                        job.amount = str(new_amt)
+                        bind_payload = protocol_cards.BindProtocolRequest(
+                            card=payload.card,
+                            billing=resolved_billing,
+                            expected_amount=str(new_amt),
+                            expected_currency=new_cur,
+                        )
+                        result = await protocol_cards.bind_and_pay_protocol(order.id, bind_payload)
             else:
                 proto_payload = orders.ProtocolPayRequest(
                     card=payload.card,
@@ -790,6 +823,9 @@ async def run_quick_pay(job_id: str, payload: QuickPayRequest, idempotency_key: 
                 )
                 proto_out = await orders.pay_order_protocol(order.id, proto_payload)
                 result = proto_out.model_dump() if hasattr(proto_out, "model_dump") else dict(proto_out)
+            latest_amount = result.get("amount") or getattr(view, "amount", None)
+            if latest_amount:
+                job.amount = str(latest_amount)
             job.timings["payment_ms"] = int((time.monotonic() - payment_started) * 1000)
             # Refresh encrypted vault session if checkout upgraded/rotated tokens.
             try:

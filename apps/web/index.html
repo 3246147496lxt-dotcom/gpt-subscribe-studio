@@ -4,8 +4,30 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f7f9fc" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
     <title>GPT 协议充值</title>
+    <script>
+      (function () {
+        try {
+          var p = window.location.pathname || "/";
+          if (p !== "/admin" && p.indexOf("/admin/") !== 0) return;
+          var pref = localStorage.getItem("mantine-color-scheme-value");
+          var isDark =
+            pref === "dark" ||
+            (pref === "auto" &&
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          if (isDark) {
+            var root = document.documentElement;
+            root.setAttribute("data-mantine-color-scheme", "dark");
+            root.style.colorScheme = "dark";
+            root.style.backgroundColor = "#141517";
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute("content", "#141517");
+          }
+        } catch (_) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

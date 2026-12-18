@@ -749,6 +749,8 @@ class AccountSubscriptionOut(BaseModel):
     accountId: str = ""
     status: str
     planName: str
+    planCode: Optional[str] = None
+    isFree: Optional[bool] = None
     startTime: Optional[str] = None
     endTime: Optional[str] = None
     remainingDays: Optional[int] = None

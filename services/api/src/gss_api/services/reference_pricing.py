@@ -63,7 +63,7 @@ DEFAULT_LOCAL_PRICES: Dict[str, Dict[str, Dict[str, Any]]] = {
         "PH": {"currency": "PHP", "amount": 5794.64, "source": "seed"},
         "EG": {"currency": "EGP", "amount": 4736.84, "source": "seed"},
         "CL": {"currency": "CLP", "amount": 86365.0, "source": "seed"},
-        "JP": {"currency": "JPY", "amount": 13636.0, "source": "seed"},
+        "JP": {"currency": "JPY", "amount": 15273.0, "source": "seed"},
         "US": {"currency": "USD", "amount": 100.00, "source": "seed"},
     },
     "pro": {
@@ -122,8 +122,16 @@ _PLAN_ALIASES: Dict[str, str] = {
     "pro_lite": "pro_lite",
     "prolite": "pro_lite",
     "pro5": "pro_lite",
+    "pro5x": "pro_lite",
+    "pro_5x": "pro_lite",
+    "pro100": "pro_lite",
+    "pro_100": "pro_lite",
     "pro": "pro",
     "pro20": "pro",
+    "pro20x": "pro",
+    "pro_20x": "pro",
+    "pro200": "pro",
+    "pro_200": "pro",
     "chatgptpro": "pro",
     "pro_max": "pro_max",
     "promax": "pro_max",
@@ -134,6 +142,27 @@ _PLAN_ALIASES: Dict[str, str] = {
 def _canonical_plan(plan: str) -> str:
     key = str(plan or "").strip().lower().replace("-", "_").replace(" ", "_")
     return _PLAN_ALIASES.get(key, key)
+
+
+def _pinned_plan_regions() -> Dict[str, str]:
+    """Parse optional ``GSS_PINNED_PLAN_REGIONS`` (e.g. ``plus=PH,pro_lite=CL,pro=PH``)."""
+    raw = os.environ.get("GSS_PINNED_PLAN_REGIONS", "").strip()
+    if not raw:
+        return {}
+    pinned: Dict[str, str] = {}
+    for chunk in raw.split(","):
+        item = chunk.strip()
+        if not item:
+            continue
+        sep = "=" if "=" in item else (":" if ":" in item else None)
+        if sep is None:
+            continue
+        plan_raw, cc_raw = item.split(sep, 1)
+        canon = _canonical_plan(plan_raw)
+        cc = cc_raw.strip().upper()
+        if canon in PLAN_BASE_USD and len(cc) == 2 and cc.isalpha():
+            pinned[canon] = cc
+    return pinned
 
 
 def _refresh_interval_s() -> float:
@@ -458,11 +487,12 @@ class ReferencePricingService:
             )
             effective_updated = self._updated_at or self._fx_updated_at
 
+            pinned_regions = _pinned_plan_regions()
             reference_prices: Dict[str, Dict[str, Any]] = {}
             for plan_id, base_usd in PLAN_BASE_USD.items():
                 candidates = self._local_prices.get(plan_id, {})
                 region_prices: Dict[str, Dict[str, Any]] = {}
-                best: Optional[Dict[str, Any]] = None
+                records_by_country: Dict[str, Tuple[Dict[str, Any], bool]] = {}
                 for cc, entry in candidates.items():
                     if allowed_regions and cc not in allowed_regions:
                         continue
@@ -474,6 +504,8 @@ class ReferencePricingService:
                     usd = round(amt / rate, 2)
                     cny = round(usd * cny_rate, 2)
                     zh_name, en_name = allowed_regions.get(cc) or _REGION_LABELS.get(cc, (cc, cc))
+                    entry_source = str(entry.get("source") or "seed").strip().lower()
+                    is_verified = entry_source != "seed"
                     rec = {
                         "country": cc,
                         "region": cur.lower(),
@@ -494,8 +526,17 @@ class ReferencePricingService:
                         "usd": usd,
                         "cny": cny,
                     }
-                    if best is None or usd < best["usd"]:
-                        best = rec
+                    records_by_country[cc] = (rec, is_verified)
+                best: Optional[Dict[str, Any]] = None
+                pinned_cc = pinned_regions.get(plan_id)
+                if pinned_cc and pinned_cc in records_by_country:
+                    best = records_by_country[pinned_cc][0]
+                elif records_by_country:
+                    verified_only = [rec for rec, ok in records_by_country.values() if ok]
+                    pool = verified_only if verified_only else [rec for rec, _ in records_by_country.values()]
+                    for rec in pool:
+                        if best is None or rec["usd"] < best["usd"]:
+                            best = rec
                 if best is not None:
                     zh_disc, en_disc = _discount_labels(best["usd"], base_usd)
                     best["discount"] = zh_disc

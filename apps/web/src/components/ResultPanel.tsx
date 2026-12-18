@@ -44,12 +44,16 @@ export function ResultPanel({ order, protocolOnly = false, onReset, onVerify, ve
   return (
     <Stack gap="md" role="status" aria-live="polite">
       <Group align="center" wrap="nowrap">
-        {success || failed ? (
-          <ThemeIcon color={color} size={44} radius="xl" variant="light">
-            {success ? <IconCheck size={26} /> : <IconX size={26} />}
+        {success ? (
+          <span className="ops-success-pop" style={{ width: 40, height: 40 }} aria-hidden="true">
+            <IconCheck size={22} stroke={2.6} />
+          </span>
+        ) : failed ? (
+          <ThemeIcon color={color} size={40} radius="xl" variant="light">
+            <IconX size={22} />
           </ThemeIcon>
         ) : (
-          <Loader size={44} color={color} />
+          <Loader size={36} color={color} />
         )}
         <div>
           <Title order={3}>{title}</Title>

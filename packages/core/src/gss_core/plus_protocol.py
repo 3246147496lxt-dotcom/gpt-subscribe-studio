@@ -22,7 +22,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import time
 import uuid
 from typing import Any, Dict, Optional
 from urllib.parse import urlencode
@@ -30,6 +32,7 @@ from urllib.parse import urlencode
 import httpx
 
 from gss_contracts.errors import DomainError, ErrorCode
+from gss_core.failure_trace import build_redacted_http_trace
 from gss_core.proxies import rotate_proxy_sid
 from gss_core.chatgpt import (
     STRIPE_API_VERSION,
@@ -42,7 +45,9 @@ from gss_core.chatgpt import (
     public_checkout_id,
     redact_sensitive,
     stripe_verify_url,
+    _intent_object,
     _processor_from_checkout_url,
+    _stripe_device_id,
     submission_state,
     profile_from_session_ua,
 )
@@ -64,6 +69,28 @@ _SESSION = re.compile(r"(oaics_[A-Za-z0-9]+|cs_(?:live|test)_[A-Za-z0-9]+)")
 class PlusProtocol:
     """custom checkout 的协议支付。"""
 
+    # Safe defaults for partial subclasses and object.__new__ test harnesses.
+    confirmation_started: bool = False
+    stage: str = "checkout"
+    intent_id: str = ""
+    confirmed: Optional[Dict[str, Any]] = None
+    last_http_trace: Optional[Dict[str, Any]] = None
+    receipt_evidence: Any = None
+    receipt_expected_minor: Optional[int] = None
+    quote_reduced_from_minor: Optional[int] = None
+    allow_lower_quote: bool = False
+    confirm_return_url: str = ""
+    purchase_attempt_id: str = ""
+    exit_country: str = ""
+    external_pm: str = ""
+    is_stripe_custom: bool = False
+    verified_quote_billing: Any = None
+    solver_url: str = ""
+    stripe_js_id: str = ""
+    guid: str = ""
+    muid: str = ""
+    sid: str = ""
+
     def __init__(
         self,
         *,
@@ -79,6 +106,11 @@ class PlusProtocol:
         user_agent: str = "",
         pin_proxy: bool = False,
         customer_session_client_secret: str = "",
+        confirm_return_url: str = "",
+        device_id: str = "",
+        exit_country: str = "",
+        browser_context: Any = None,
+        purchase_attempt_id: str = "",
     ) -> None:
         self.session = session or ""
         self.checkout_url = checkout_url or ""
@@ -136,8 +168,38 @@ class PlusProtocol:
         #   cs_live_ Stripe Custom Checkout 会话
         self.is_stripe_custom = self.checkout_id.startswith("cs_")
 
+        self.confirmation_started = False
+        self.stage = "checkout"
+        self.intent_id = ""
+        self.confirmed = None
+        self.last_http_trace = None
+        self.receipt_evidence = None
+        self.receipt_expected_minor = None
+        self.quote_reduced_from_minor = None
+        self.allow_lower_quote = False
+        self.confirm_return_url = confirm_return_url or ""
+        self.device_id = device_id or ""
+        self.exit_country = (exit_country or self.billing.get("country") or "US").upper()
+        self.browser_context = browser_context
+        self.purchase_attempt_id = purchase_attempt_id or ""
+        self.stripe_js_id = str(uuid.uuid4())
+        self.guid = _stripe_device_id()
+        self.muid = _stripe_device_id()
+        self.sid = _stripe_device_id()
+
         self.client = ChatGPTClient.from_raw_session(self.session, proxy=self.proxy)
         self.client.timeout = timeout
+        if self.ua and not getattr(self.client, "user_agent", ""):
+            self.client.user_agent = self.ua
+        if self.device_id and not getattr(self.client, "device_id", ""):
+            self.client.device_id = self.device_id
+        if isinstance(self.profile, dict):
+            if self.profile.get("locale"):
+                self.client.language = str(self.profile["locale"])
+            if self.profile.get("timezone"):
+                self.client.timezone = str(self.profile["timezone"])
+        if self.browser_context is not None and hasattr(self.client, "apply_browser_context"):
+            self.client.apply_browser_context(self.browser_context)
         self._http: Optional[httpx.Client] = None
 
     # ── 资源 ──────────────────────────────────────────────
@@ -163,7 +225,7 @@ class PlusProtocol:
             self._http = httpx.Client(
                 proxy=self.proxy,
                 timeout=self.timeout,
-                verify=False,
+                verify=True,
                 headers={
                     **self.headers,
                     "Origin": "https://js.stripe.com",
@@ -267,17 +329,90 @@ class PlusProtocol:
             payload = {}
         return r.status_code, payload
 
+    def _mark_confirmation_started(self) -> None:
+        self.stage = "payment"
+        self.confirmation_started = True
+
+    def _sync_confirmed_amount(self) -> None:
+        confirmed_minor = getattr(getattr(self, "client", None), "_last_stripe_confirm_amount_minor", None)
+        expected = getattr(self, "receipt_expected_minor", None)
+        if (
+            isinstance(confirmed_minor, int)
+            and not isinstance(confirmed_minor, bool)
+            and confirmed_minor > 0
+            and isinstance(expected, int)
+            and bool(getattr(self, "allow_lower_quote", False))
+            and confirmed_minor < expected
+        ):
+            if getattr(self, "quote_reduced_from_minor", None) is None:
+                self.quote_reduced_from_minor = expected
+            self.receipt_expected_minor = confirmed_minor
+
+    def _record_receipt_from_intent(
+        self,
+        intent: Any,
+        envelope: Optional[Dict[str, Any]] = None,
+        *,
+        check_envelope_paid: bool = True,
+    ) -> None:
+        if getattr(self, "receipt_evidence", None) is not None:
+            return
+        checkout_id = str(getattr(self, "checkout_id", "") or "")
+        expected_minor = getattr(self, "receipt_expected_minor", None)
+        if not checkout_id or expected_minor is None:
+            return
+        env = envelope if isinstance(envelope, dict) else {}
+        pi = intent if isinstance(intent, dict) else _intent_object(env)
+        if not isinstance(pi, dict) or pi.get("status") != "succeeded":
+            return
+        if pi.get("object") not in {None, "", "payment_intent"}:
+            return
+        if check_envelope_paid and env.get("payment_status") not in (None, "paid"):
+            return
+        for source in (env, pi):
+            for key in ("session_id", "checkout_session_id", "checkout_id"):
+                if source.get(key) and source[key] != checkout_id:
+                    return
+        env_id = str(env.get("id") or "")
+        if env_id.startswith(("cs_", "oaics_")) and env_id != checkout_id:
+            return
+        pi_id = str(pi.get("id") or "")
+        if not pi_id.startswith("pi_") or "_secret_" in pi_id:
+            return
+        received = pi.get("amount_received") if pi.get("amount_received") is not None else pi.get("amount")
+        pi_currency = str(pi.get("currency") or env.get("currency") or "").upper()
+        expected_currency = str(getattr(self, "currency", "") or "").upper()
+        if not pi_currency or (expected_currency and pi_currency != expected_currency):
+            return
+        from gss_core.plus_har_protocol import cash_receipt
+
+        evidence = cash_receipt(checkout_id, pi_id, received, pi_currency, expected_minor)
+        if evidence is not None:
+            self.receipt_evidence = evidence
+
     def _confirm(self, ctoken: str, save_choice: Optional[bool]) -> Dict[str, Any]:
         self._require_current()
-        return self.client.confirm_checkout(
-            checkout_session_id=self.checkout_id,
-            confirm_token=ctoken,
-            checkout_url=self.checkout_url,
-            billing=self.billing,
-            currency=self.currency,
-            publishable_key=self.publishable_key,
-            save_choice=save_choice,
-        )
+        self.stage = "payment"
+        try:
+            return self.client.confirm_checkout(
+                checkout_session_id=self.checkout_id,
+                confirm_token=ctoken,
+                checkout_url=self.checkout_url,
+                billing=self.billing,
+                currency=self.currency,
+                publishable_key=self.publishable_key,
+                save_choice=save_choice,
+                return_url=getattr(self, "confirm_return_url", "") or "",
+                guid=getattr(self, "guid", "") or "",
+                muid=getattr(self, "muid", "") or "",
+                sid=getattr(self, "sid", "") or "",
+                stripe_js_id=getattr(self, "stripe_js_id", "") or "",
+                expected_amount_minor=getattr(self, "receipt_expected_minor", None),
+                allow_lower_quote=bool(getattr(self, "allow_lower_quote", False)),
+                on_confirmation_start=self._mark_confirmation_started,
+            )
+        finally:
+            self._sync_confirmed_amount()
 
     # ── 暖场（对齐真实浏览器的会话行为，降低 Radar 风险分）──────
     def _warm_elements_session(self) -> str:
@@ -409,10 +544,78 @@ class PlusProtocol:
         except Exception as exc:  # noqa: BLE001
             log(f"   暖场 tax_id 失败: {str(exc)[:70]}")
 
+    def _warm_telemetry(self) -> None:
+        """Register with m.stripe.com to adopt server-issued guid/muid/sid when available."""
+        if getattr(self, "external_pm", ""):
+            return
+        if os.environ.get("GSS_HAR_TELEMETRY", "").strip().lower() == "off":
+            return
+        if not getattr(self, "publishable_key", ""):
+            return
+        m_sess = None
+        try:
+            from curl_cffi.requests import Session as CurlSession
+            from gss_core.har_device import DeviceProfile, apply_user_agent
+            from gss_core.har_telemetry import StripeTelemetry, TelemetryContext
+
+            device = DeviceProfile.random(
+                country=getattr(self, "exit_country", "US") or "US",
+                seed=getattr(self, "device_id", "") or None,
+            )
+            ua = str(getattr(self, "ua", "") or "").strip()
+            if ua:
+                device = apply_user_agent(device, ua)
+            m_sess = CurlSession(impersonate=device.impersonate, timeout=min(float(getattr(self, "timeout", 25.0) or 25.0), 15.0), default_headers=False)
+            if hasattr(m_sess, "trust_env"):
+                m_sess.trust_env = False
+            if getattr(self, "proxy", None):
+                m_sess.proxies = {"http": self.proxy, "https": self.proxy}
+            m_sess.headers.clear()
+            hdrs = dict(device.fingerprint_headers())
+            hdrs.setdefault("accept-encoding", "gzip, deflate, br, zstd")
+            m_sess.headers.update(hdrs)
+            billing = getattr(self, "billing", None) or {}
+            client = getattr(self, "client", None)
+            telemetry = StripeTelemetry(m_sess, TelemetryContext(
+                device=device,
+                key=self.publishable_key,
+                currency=getattr(self, "currency", "USD"),
+                amount=int(getattr(self, "receipt_expected_minor", 0) or 0),
+                account_id=str(getattr(client, "account_id", "") or ""),
+                device_id=str(getattr(client, "device_id", "") or device.guid),
+                email=str(billing.get("email") or ""),
+                country=str(billing.get("country") or "US").upper(),
+                exit_country=str(getattr(self, "exit_country", "") or ""),
+                page_url="https://chatgpt.com/",
+                started_at=getattr(self, "_t0", 0.0) or time.time(),
+            ))
+            budget = float(os.environ.get("GSS_HAR_TELEMETRY_BUDGET", "15") or 0)
+            if budget > 0 and hasattr(telemetry, "deadline"):
+                telemetry.deadline = time.time() + budget
+            telemetry.register()
+            if device.guid:
+                self.guid = device.guid
+            if device.muid:
+                self.muid = device.muid
+            if device.sid:
+                self.sid = device.sid
+            if device.stripe_js_id:
+                self.stripe_js_id = device.stripe_js_id
+            log(f"   暖场 m.stripe.com adopted={bool(getattr(telemetry, 'server_ids_adopted', False))}")
+        except Exception as exc:  # noqa: BLE001
+            log(f"   暖场 telemetry 失败: {str(exc)[:70]}")
+        finally:
+            if m_sess is not None:
+                try:
+                    m_sess.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
     def _warmup(self) -> None:
         """按 HAR 顺序跑完暖场，任何一步失败都不阻断。"""
         log("①b 暖场（对齐真实浏览器会话行为）")
         self._warm_elements_session()
+        self._warm_telemetry()
         self._warm_consumers_lookup()
         self._warm_card_metadata()
         self._warm_taxes()
@@ -453,21 +656,40 @@ class PlusProtocol:
     def _confirm_with_ctoken(self, pm: str) -> tuple[Dict[str, Any], str]:
         """Confirm once; response text must never authorize another submission."""
         token = self._hcaptcha_token() if not pm else ""
-        if not pm and not token:
-            # 没有 token 就不提交：带上无效/缺失 token 的请求会被 ChatGPT 侧
-            # 直接判 blocked，给出误导性的「拒绝确认」，掩盖真实原因。
+        if not pm and getattr(self, "solver_url", "") and not token:
+            # 仅在显式配置了 solver 但求解失败时中止；未配置 solver 时与
+            # PlusHarProtocol 对齐，省略 radar_options[hcaptcha_token] 继续提交。
             raise DomainError(
                 ErrorCode.CHECKOUT_UPSTREAM_ERROR,
                 "未能获取 hCaptcha 令牌，已终止（未提交任何支付请求）。"
                 "请检查求解器服务是否可用。",
+                detail={"code": "hcaptcha_solver_unavailable", "stage": "setup"},
             )
         self._require_current()
-        ctoken = self.client.create_confirmation_token(
-            publishable_key=self.publishable_key, payment_method=pm, setup_future_usage="off_session",
-            card=(None if pm else self.card), billing=(None if pm else self.billing),
-            radar_token=token, time_on_page_ms=int((__import__("time").time() - (self._t0 or 0)) * 1000),
-            currency=self.currency,
-        )
+        self.stage = "setup"
+        ctoken_kwargs: Dict[str, Any] = {
+            "publishable_key": self.publishable_key,
+            "payment_method": pm,
+            "setup_future_usage": "off_session",
+            "card": (None if pm else getattr(self, "card", None)),
+            "billing": (None if pm else getattr(self, "billing", None)),
+            "radar_token": token,
+            "time_on_page_ms": int((time.time() - (self._t0 or 0)) * 1000),
+            "currency": self.currency,
+        }
+        if not pm:
+            for attr, key in (
+                ("stripe_js_id", "client_session_id"),
+                ("guid", "guid"),
+                ("muid", "muid"),
+                ("sid", "sid"),
+                ("_elements_session_id", "elements_session_id"),
+            ):
+                val = getattr(self, attr, "")
+                if val:
+                    ctoken_kwargs[key] = val
+        ctoken = self.client.create_confirmation_token(**ctoken_kwargs)
+        self.stage = "payment"
         return self._confirm(ctoken, True), ctoken
 
     # ── 主流程 ────────────────────────────────────────────
@@ -511,6 +733,8 @@ class PlusProtocol:
         # ③ ctoken_ + ④ confirm
         log("③ confirmation_tokens + ④ checkout/confirm")
         confirmed, ctoken = self._confirm_with_ctoken(pm)
+        if isinstance(confirmed, dict):
+            self.confirmed = confirmed
 
         # classify 期望 HTTP 包装 {status, body}；这里只借它抽错误字段，
         # 状态由本方法自己判（hosted 流程的状态机不适用于 custom）。
@@ -524,13 +748,17 @@ class PlusProtocol:
                 processor_entity=_processor_from_checkout_url(self.checkout_url),
                 confirmed=confirmed,
             )
+            if isinstance(confirmed, dict):
+                self.confirmed = confirmed
 
-        _pi = confirmed.get("payment_intent")
-        _pi = _pi if isinstance(_pi, dict) else {}
+        _pi = _intent_object(confirmed)
         log(f"   confirm: status={confirmed.get('status')} type={confirmed.get('type')} "
             f"pi={str(_pi.get('id') or '')[:12]} pi_status={_pi.get('status')}")
 
-        scanned = StripeProtocol.classify({"status": 200, "body": confirmed}, None)
+        scanned = StripeProtocol.classify(
+            {"status": 200, "body": confirmed},
+            _pi if (_pi and not isinstance(confirmed.get("payment_intent"), dict)) else None,
+        )
         out.code = scanned.code
         out.decline_code = scanned.decline_code
         out.message = scanned.message
@@ -554,11 +782,26 @@ class PlusProtocol:
 
         intent_id, intent_secret, return_url = payment_intent_from_confirm(confirmed)
         out.intent_id = intent_id or None
+        if intent_id.startswith("pi_"):
+            self.intent_id = intent_id
         pi_status = scanned.intent_status
-        nested = confirmed.get("payment_intent")
-        nested = nested if isinstance(nested, dict) else {}
+        nested = _intent_object(confirmed)
 
         if scanned.state in {"paid", "card_declined", "pending"}:
+            if scanned.state == "paid":
+                self._record_receipt_from_intent(nested, confirmed)
+                if (
+                    getattr(self, "receipt_evidence", None) is None
+                    and intent_id.startswith("pi_")
+                    and intent_secret
+                    and hasattr(getattr(self, "client", None), "retrieve_stripe_intent")
+                ):
+                    live_pi = self.client.retrieve_stripe_intent(
+                        intent_id=intent_id,
+                        client_secret=intent_secret,
+                        publishable_key=self.publishable_key,
+                    )
+                    self._record_receipt_from_intent(live_pi, confirmed)
             out.state = scanned.state
             return out
 
@@ -575,6 +818,7 @@ class PlusProtocol:
                     live_status = str(live.get("status") or "")
                     out.intent_status = live_status or pi_status
                     if intent_id.startswith("pi_") and live_status == "succeeded":
+                        self._record_receipt_from_intent(live, confirmed, check_envelope_paid=False)
                         out.state = "paid"
                         return out
                     if live_status == "requires_payment_method":
@@ -635,6 +879,16 @@ class PlusProtocol:
                 # 只表示「确认请求被接受」，不是扣款结果）。
                 out.intent_status = str(final.get("status") or "") or None
                 out.raw["final"] = final
+                kind = "payment_intents" if intent_id.startswith("pi_") else "setup_intents"
+                self.last_http_trace = build_redacted_http_trace(
+                    title="Stripe PaymentIntent 确认",
+                    method="POST",
+                    url=f"{STRIPE_BASE}/v1/{kind}/{intent_id}/confirm",
+                    http_status=http_status,
+                    stage="payment_confirm",
+                    request_form={"confirmation_token": intent_ctoken, "return_url": return_url},
+                    response_json=final,
+                )
                 if code == "card_declined" or decline:
                     out.state = "card_declined"
                     out.message = decline_message(redact_sensitive(decline or code or msg))
@@ -657,6 +911,7 @@ class PlusProtocol:
 
             final_status = str(final.get("status") or "")
             if final_status == "succeeded":
+                self._record_receipt_from_intent(final, confirmed, check_envelope_paid=False)
                 out.state = "paid"
             elif final_status in {"requires_payment_method", "canceled", "cancelled"}:
                 out.state = "card_declined" if final_scanned.declined else "unknown"
@@ -676,4 +931,12 @@ class PlusProtocol:
     # ── 便捷入口 ──────────────────────────────────────────
     def pay_from_url(self, retries: int = 3) -> PaymentOutcome:
         """A transport error can occur after submission; never replay the payment."""
-        return self.pay()
+        try:
+            return self.pay()
+        finally:
+            proxy = getattr(self, "proxy", None)
+            attempt_id = getattr(self, "purchase_attempt_id", "")
+            if proxy and attempt_id:
+                from gss_core.proxies import release_sid_lease
+
+                release_sid_lease(attempt_id, role="checkout")

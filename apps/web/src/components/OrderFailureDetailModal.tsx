@@ -1,5 +1,4 @@
 import { Alert, Badge, Button, Group, Modal, Stack, Text } from "@mantine/core";
-import { IconAlertCircle } from "@tabler/icons-react";
 
 import type { OrderFailureDetail, OrderLedgerItem } from "../api/ledger";
 import { planLabel } from "../plans";
@@ -29,10 +28,7 @@ export function OrderFailureDetailModal({
       onClose={onClose}
       title={
         <Group gap="xs" align="center" wrap="nowrap">
-          <span className="failure-modal-icon" aria-hidden="true">
-            <IconAlertCircle size={17} stroke={2} />
-          </span>
-          <Text fw={700} size="md">{detail?.title || "开通失败详情"}</Text>
+          <span>{detail?.title || "失败原因"}</span>
           {order && (
             <span className={`ledger-pill ledger-pill--plan ledger-pill--plan-${planPillTone(order.plan)}`}>
               {planLabel(order.plan)}
@@ -41,9 +37,6 @@ export function OrderFailureDetailModal({
         </Group>
       }
       size="lg"
-      radius="lg"
-      padding="lg"
-      centered
     >
       {order && (
         <Stack gap="md">
@@ -141,8 +134,8 @@ export function OrderFailureDetailModal({
             </Group>
             <Group gap="xs">
               {onOpenAuditDetail && (
-                <Button size="xs" variant="light" onClick={() => onOpenAuditDetail(order)}>
-                  查看完整审计详情
+                <Button size="xs" variant="default" onClick={() => onOpenAuditDetail(order)}>
+                  订单详情
                 </Button>
               )}
               <Button size="xs" variant="default" onClick={onClose}>

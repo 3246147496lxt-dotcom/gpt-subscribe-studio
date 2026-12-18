@@ -6,22 +6,18 @@ import {
   Group,
   Loader,
   Modal,
-  SimpleGrid,
   Stack,
   Table,
   Text,
   Textarea,
-  Title,
 } from "@mantine/core";
 import {
   IconAlertCircle,
   IconCheck,
   IconExternalLink,
-  IconReceipt,
   IconRefresh,
   IconSearch,
   IconTrash,
-  IconUserCircle,
 } from "@tabler/icons-react";
 import { useState } from "react";
 
@@ -122,41 +118,32 @@ export function AccountInspectorPanel({
       if (res.canceled || res.already_canceled) {
         setCancelNotice(
           res.message
-            || (res.already_canceled ? "该账号的自动续费已处于关闭状态。" : "已通过一等接口关闭下期自动续费，当前周期权益保持不变。"),
+            || (res.already_canceled ? "自动续费已处于关闭状态。" : "已关闭下期自动续费，当前周期权益不受影响。"),
         );
         setDetail((prev) => (prev ? { ...prev, autoRenew: "已关闭" } : prev));
       } else {
-        setError(res.message || "未能关闭自动续费，请稍后重试。");
+        setError(res.message || "未能关闭自动续费，请重试。");
       }
     } catch (exc) {
-      setError(exc instanceof Error ? exc.message : "关闭自动续费失败，请稍后重试。");
+      setError(exc instanceof Error ? exc.message : "关闭自动续费失败，请重试。");
     } finally {
       setCancelBusy(false);
     }
   }
 
   return (
-    <Stack gap="md">
+    <Stack gap="lg">
       {!embedded && (
         <AdminPageHeader
-          title="账号排查"
-          badge={
-            <span className="ops-live-pill ops-live-pill--ok">
-              <span className="ops-pulse-dot" aria-hidden="true" />
-              实时直查上游 · 零缓存
-            </span>
-          }
-          subtitle="粘贴客户 Session JSON 实时解析凭证与 oai-did 前缀，直查订阅周期、历史账单与发票，并支持一键关闭自动续费。"
+          title="账号查询"
         />
       )}
 
-      {/* 输入与即时预览卡 */}
       <section className={embedded ? undefined : "ops-panel"}>
         <Stack gap="xs">
           <Textarea
-            label="ChatGPT Session JSON"
-            description="仅在本机内存中用于本次查询，绝不入库；支持 ⌘/Ctrl + Enter 快捷查询。"
-            placeholder="粘贴完整 Session JSON（自动识别邮箱、到期状态、导出系统与 oai-did 前缀）"
+            label="Session JSON"
+            placeholder="粘贴 ChatGPT Session JSON，按 ⌘/Ctrl + Enter 查询"
             autosize
             minRows={3}
             maxRows={6}
@@ -172,88 +159,69 @@ export function AccountInspectorPanel({
           />
           <SessionPreviewBar value={session} onClear={handleReset} disabled={loading} />
 
-          <Group justify="space-between" align="center" wrap="wrap" gap="xs" mt={4}>
-            <Text size="xs" c="dimmed">
-              如遇住宅代理节点波动，后端会自动轮换最多 3 个新鲜出口 SID 重试。
-            </Text>
-            <Group gap="xs">
-              {(session || detail) && (
-                <Button
-                  size="xs"
-                  variant="subtle"
-                  color="gray"
-                  leftSection={<IconTrash size={14} />}
-                  disabled={loading}
-                  onClick={handleReset}
-                >
-                  清空
-                </Button>
-              )}
+          <Group justify="flex-end" gap="xs" mt={4}>
+            {(session || detail) && (
               <Button
                 size="xs"
-                leftSection={<IconSearch size={14} />}
-                onClick={() => void run(true)}
-                loading={loading}
-                disabled={!session.trim()}
+                variant="subtle"
+                color="gray"
+                leftSection={<IconTrash size={14} />}
+                disabled={loading}
+                onClick={handleReset}
               >
-                查询实时详情
+                清空
               </Button>
-            </Group>
+            )}
+            <Button
+              size="xs"
+              leftSection={<IconSearch size={14} />}
+              onClick={() => void run(true)}
+              loading={loading}
+              disabled={!session.trim()}
+            >
+              查询
+            </Button>
           </Group>
         </Stack>
       </section>
 
       {error && (
-        <Alert color="red" radius="md" icon={<IconAlertCircle size={18} />} title="操作未完成" withCloseButton onClose={() => setError(null)}>
+        <Alert color="red" icon={<IconAlertCircle size={16} />} withCloseButton onClose={() => setError(null)}>
           {error}
         </Alert>
       )}
       {cancelNotice && (
-        <Alert color="teal" radius="md" icon={<IconCheck size={16} />} withCloseButton onClose={() => setCancelNotice(null)}>
+        <Alert color="teal" icon={<IconCheck size={16} />} withCloseButton onClose={() => setCancelNotice(null)}>
           <Group justify="space-between" align="center" wrap="wrap" gap="xs">
             <Text size="xs">{cancelNotice}</Text>
-            <Button size="compact-xs" variant="light" color="teal" loading={loading} onClick={() => void run(true)}>
-              立即回查确认
+            <Button size="compact-xs" variant="subtle" color="teal" loading={loading} onClick={() => void run(true)}>
+              重新查询
             </Button>
           </Group>
         </Alert>
       )}
 
-      {!detail && !loading && (
-        <section className={embedded ? undefined : "ops-panel"}>
-          <Text c="dimmed" size="sm" ta="center" py="lg">
-            粘贴 Session 后点击「查询实时详情」，即可查看当前套餐、自动续费状态与历史账单发票。
-          </Text>
-        </section>
-      )}
-
       {loading && !detail && (
-        <section className={embedded ? undefined : "ops-panel"}>
-          <Group justify="center" py="xl" gap="sm">
-            <Loader size="sm" />
-            <Text size="sm" c="dimmed">正在直连上游实时核验订阅状态与账单…</Text>
-          </Group>
-        </section>
+        <Group justify="center" py="xl" gap="sm">
+          <Loader size="sm" />
+          <Text size="sm" c="dimmed">查询中…</Text>
+        </Group>
       )}
 
       {detail && (
         <>
-          {/* 账号订阅档案卡 */}
           <section className={embedded ? undefined : "ops-panel"}>
             <Stack gap="md">
-              {detail.warning && <Alert color="orange" radius="md">{detail.warning}</Alert>}
+              {detail.warning && <Alert color="orange">{detail.warning}</Alert>}
 
               <div className="ops-panel-head" style={{ marginBottom: 0 }}>
                 <div className="ops-panel-title-wrap">
-                  <IconUserCircle size={18} stroke={1.9} />
-                  <h3 className="ops-panel-title" style={{ fontSize: 16 }}>
-                    {detail.email || "未知账号"}
-                  </h3>
+                  <h3 className="ops-panel-title">{detail.email || "未知账号"}</h3>
                   <StatusBadge status={detail.status} />
                 </div>
                 <Group gap="xs">
-                  <Text size="xs" c="dimmed">
-                    查询于 {detail.queriedAt.slice(11, 16)}（北京时间）
+                  <Text size="xs" c="dimmed" style={{ fontVariantNumeric: "tabular-nums" }}>
+                    {detail.queriedAt.slice(11, 16)}
                   </Text>
                   <Button
                     size="xs"
@@ -262,7 +230,7 @@ export function AccountInspectorPanel({
                     loading={loading}
                     onClick={() => void run(true)}
                   >
-                    重新查询
+                    刷新
                   </Button>
                   {embedded && onClose && (
                     <Button size="xs" variant="light" onClick={onClose} disabled={loading}>
@@ -272,36 +240,31 @@ export function AccountInspectorPanel({
                 </Group>
               </div>
 
-              <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="xs">
-                <div className="order-kpi-card">
-                  <span className="order-kpi-label">当前套餐</span>
-                  <span className="order-kpi-value">{detail.planName}</span>
+              <div className="ops-metric-strip ops-metric-strip--inset">
+                <div className="ops-metric-cell">
+                  <span className="ops-metric-label">当前套餐</span>
+                  <span className="ops-metric-value ops-metric-value--md">{detail.planName}</span>
                   <span
-                    className="order-kpi-sub"
-                    style={{
-                      color:
-                        detail.status !== "使用中"
-                          ? undefined
-                          : detail.remainingDays != null && detail.remainingDays <= 7
-                            ? "#d97706"
-                            : "#0f766e",
-                      fontWeight: 600,
-                    }}
+                    className={`ops-metric-foot ${
+                      detail.status === "使用中"
+                        ? detail.remainingDays != null && detail.remainingDays <= 7
+                          ? "ops-metric-tag--warn"
+                          : "ops-metric-tag--ok"
+                        : ""
+                    }`}
                   >
                     {detail.status === "使用中" && detail.remainingDays != null
-                      ? `剩余 ${detail.remainingDays} 天到期`
+                      ? `剩余 ${detail.remainingDays} 天`
                       : detail.status === "未订阅"
-                        ? "暂无付费订阅"
-                        : "无到期时间"}
+                        ? "未订阅"
+                        : "—"}
                   </span>
                 </div>
 
-                <div className="order-kpi-card">
-                  <span className="order-kpi-label">自动续费</span>
-                  <Group justify="space-between" align="center" mt={4} wrap="nowrap" gap={6}>
-                    <span className="order-kpi-value" style={{ marginTop: 0, fontSize: 16 }}>
-                      {detail.autoRenew}
-                    </span>
+                <div className="ops-metric-cell">
+                  <span className="ops-metric-label">自动续费</span>
+                  <Group justify="space-between" align="center" wrap="nowrap" gap={6}>
+                    <span className="ops-metric-value ops-metric-value--md">{detail.autoRenew}</span>
                     {detail.status === "使用中" && detail.autoRenew === "已开启" && (
                       <Button
                         size="compact-xs"
@@ -311,81 +274,70 @@ export function AccountInspectorPanel({
                         disabled={!session.trim()}
                         onClick={() => void handleCancelAutoRenew()}
                       >
-                        关闭续费
+                        关闭
                       </Button>
                     )}
                   </Group>
-                  <span className="order-kpi-sub">
-                    {detail.autoRenew === "已关闭" ? "到期后不再自动扣款" : "支持一等接口实时关闭"}
+                  <span className="ops-metric-foot">
+                    {detail.autoRenew === "已关闭" ? "到期不续费" : "到期自动扣款"}
                   </span>
                 </div>
 
-                <div className="order-kpi-card">
-                  <span className="order-kpi-label">订阅周期（北京时间）</span>
-                  <span className="order-kpi-value order-kpi-value--sm">
-                    {detail.endTime ?? "暂未查到"}
+                <div className="ops-metric-cell">
+                  <span className="ops-metric-label">到期时间</span>
+                  <span className="ops-metric-value ops-metric-value--sm">
+                    {detail.endTime ?? "—"}
                   </span>
-                  <span className="order-kpi-sub">
-                    开始：{detail.startTime ?? "暂未查到"}
+                  <span className="ops-metric-foot">
+                    起 {detail.startTime ?? "—"}
                   </span>
                 </div>
 
-                <div className="order-kpi-card">
-                  <span className="order-kpi-label">支付渠道与币种</span>
-                  <span className="order-kpi-value order-kpi-value--sm">
-                    {detail.paymentChannel || "-"}
+                <div className="ops-metric-cell">
+                  <span className="ops-metric-label">支付渠道</span>
+                  <span className="ops-metric-value ops-metric-value--sm">
+                    {detail.paymentChannel || "—"}
                   </span>
-                  <span className="order-kpi-sub">
-                    结算币种：{detail.currency || "-"}
-                  </span>
+                  <span className="ops-metric-foot">{detail.currency || "—"}</span>
                 </div>
-              </SimpleGrid>
+              </div>
             </Stack>
           </section>
 
-          {/* 历史账单与发票卡 */}
-          <section className={embedded ? undefined : "ops-panel"}>
+          <section className={embedded ? undefined : "ops-panel ops-panel--flush"}>
             <div className="ops-panel-head">
               <div className="ops-panel-title-wrap">
-                <IconReceipt size={16} stroke={1.9} />
-                <h3 className="ops-panel-title">
-                  历史账单{invoices.length > 0 ? ` (${invoices.length} 条)` : ""}
-                </h3>
-                {detail.billingSource === "upstream_api" && invoices.length > 0 && (
-                  <Badge size="xs" variant="light" color="teal">官方账单接口</Badge>
-                )}
-                {detail.billingSource === "stripe_portal" && invoices.length > 0 && (
-                  <Badge size="xs" variant="light" color="blue">Stripe 账单门户</Badge>
-                )}
+                <h3 className="ops-panel-title">历史账单</h3>
+                {invoices.length > 0 && <span className="ops-panel-sub">{invoices.length}</span>}
               </div>
               <Button
                 variant="subtle"
-                size="xs"
-                leftSection={<IconExternalLink size={14} />}
+                size="compact-xs"
+                rightSection={<IconExternalLink size={13} />}
                 onClick={() => void openPortal()}
                 loading={portalLoading}
                 disabled={!session.trim()}
               >
-                打开 Stripe 官方账单明细
+                Stripe 账单
               </Button>
             </div>
 
-            {portalError && <Alert color="red" radius="md" mb="sm">{portalError}</Alert>}
+            {portalError && <Alert color="red" mx={embedded ? 0 : 20} mb="sm">{portalError}</Alert>}
 
             {invoices.length === 0 ? (
-              <Text c="dimmed" size="sm" py="md" ta="center">
-                {detail.billingNote || "暂无历史账单记录。"}
+              <Text c="dimmed" size="sm" py="xl" ta="center">
+                {detail.billingNote || "暂无账单"}
               </Text>
             ) : (
-              <Table.ScrollContainer minWidth={hasInvoiceLinks ? 560 : 480}>
+              <Table.ScrollContainer minWidth={hasInvoiceLinks ? 540 : 460}>
                 <Table className="ledger-clean-table" highlightOnHover={false}>
                   <Table.Thead>
                     <Table.Tr>
                       <Table.Th>套餐</Table.Th>
-                      <Table.Th>支付时间（北京时间）</Table.Th>
+                      <Table.Th>时间</Table.Th>
                       <Table.Th>状态</Table.Th>
                       <Table.Th>金额</Table.Th>
-                      {hasInvoiceLinks && <Table.Th style={{ textAlign: "right" }}>凭证</Table.Th>}
+                      {hasInvoiceLinks && <Table.Th style={{ textAlign: "right" }}>发票</Table.Th>}
                     </Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
@@ -420,10 +372,10 @@ export function AccountInspectorPanel({
                                 rel="noopener noreferrer"
                                 size="xs"
                               >
-                                查看发票
+                                查看
                               </Anchor>
                             ) : (
-                              <Text size="xs" c="dimmed">-</Text>
+                              <span className="ledger-muted">—</span>
                             )}
                           </Table.Td>
                         )}
@@ -442,7 +394,7 @@ export function AccountInspectorPanel({
 
 export function AccountDetailModal({ opened, onClose }: Props) {
   return (
-    <Modal opened={opened} onClose={onClose} size="lg" radius="lg" title={<Title order={3}>账号详情</Title>} centered>
+    <Modal opened={opened} onClose={onClose} size="lg" title="账号详情">
       <AccountInspectorPanel embedded onClose={onClose} />
     </Modal>
   );

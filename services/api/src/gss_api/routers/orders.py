@@ -11,6 +11,7 @@ import os
 import random
 import re
 import time
+import traceback
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Callable, Dict, Optional
@@ -87,7 +88,7 @@ from gss_core.session_token import (
 )
 from gss_core.vault import OrderSecrets, vault
 from gss_core.verified_payer import MissingProfile, ObservedBillingConflict, split_exit_billing_allowed
-from gss_core.saved_card_protocol import _minor
+from gss_core.saved_card_protocol import _factor, _minor
 from gss_core.saved_cards import verification_session
 from gss_orchestrator.pipeline import apply_payment_result, assert_deliverable
 from gss_payment.adapter import FakePaymentAdapter, hosted_payment_result
@@ -1904,6 +1905,70 @@ async def _create_order(payload: OrderCreateRequest, idempotency_key: str | None
                 )
                 break
             except DomainError as exc:
+                if (
+                    checkout_attempt == 0
+                    and exc.code is ErrorCode.INVALID_SESSION
+                    and not session_reissued
+                    and not use_fake_adapters()
+                    and not payload.payment_method_token
+                ):
+                    cur_bundle = parse_session_bundle(raw_session)
+                    if cur_bundle.session_token or cur_bundle.refresh_token:
+                        logger.warning(
+                            "checkout_stale_token_reissuing id=%s has_st=%s has_rt=%s",
+                            order.id,
+                            bool(cur_bundle.session_token),
+                            bool(cur_bundle.refresh_token),
+                        )
+                        reissued_client = None
+                        try:
+                            if cur_bundle.session_token:
+                                rkw: Dict[str, Any] = {"proxy": exit_proxy or "", "country": exit_country}
+                                if _reissue_keep_ua():
+                                    rkw["preserve_user_agent"] = True
+                                reissued_client = await asyncio.to_thread(
+                                    ChatGPTClient.reauthorize_for_country, raw_session, **rkw,
+                                )
+                            else:
+                                reissued_client = await asyncio.to_thread(
+                                    ChatGPTClient.reauthorize_oauth, raw_session,
+                                    proxy=exit_proxy or "", country=exit_country,
+                                )
+                            refreshed_at = getattr(reissued_client, "access_token", "") or ""
+                            if not refreshed_at:
+                                raise DomainError(ErrorCode.INVALID_SESSION, "会话刷新未返回 accessToken")
+                            raw_session = _session_json(reissued_client, exit_country)
+                            resolved_ua = (
+                                getattr(reissued_client, "user_agent", "")
+                                or getattr(reissued_client, "ua", "")
+                            )
+                            item.user_agent = resolved_ua
+                            item.device_id = reissued_client.device_id
+                            item.profile = (
+                                profile_from_session_ua(item.user_agent)
+                                or _pick_profile(item.device_id)
+                            )
+                            item.session = raw_session
+                            item.session_reissued = True
+                            session_reissued = True
+                            view.session_reissued_for_country = bool(cross_country)
+                            vault.put(order.id, item)
+                            store.persist(order.id)
+                            logger.info("checkout_stale_token_reissued id=%s", order.id)
+                        except DomainError:
+                            raise
+                        except Exception as re_exc:  # noqa: BLE001
+                            logger.warning(
+                                "checkout_stale_token_reissue_failed id=%s type=%s",
+                                order.id, type(re_exc).__name__,
+                            )
+                            raise exc from None
+                        finally:
+                            if reissued_client is not None:
+                                reissued_client.close()
+                        await _human_pause_async()
+                        _mark(progress, "checkout_retry_started")
+                        continue
                 if (checkout_attempt == 0 and exit_proxy and runtime_flags.get_bool("checkout_rotate")
                         and _is_retryable_checkout_tunnel(exc)):
                     logger.warning("checkout_proxy_rotating code=proxy_tunnel_failed")
@@ -2768,6 +2833,28 @@ async def pay_order_protocol(order_id: str, payload: ProtocolPayRequest) -> Prot
         return await _pay_order_protocol(order_id, payload)
 
 
+def _is_transport_exception(exc: BaseException) -> bool:
+    if isinstance(exc, (OSError, TimeoutError, ConnectionError)):
+        return True
+    for cls in type(exc).__mro__:
+        mod = cls.__module__ or ""
+        if mod.startswith("httpx") and cls.__name__ == "TransportError":
+            return True
+        if mod.startswith("httpcore") and cls.__name__ in {
+            "NetworkError", "TimeoutException", "ProxyError", "ProtocolError", "RemoteProtocolError",
+        }:
+            return True
+        if mod.startswith("curl_cffi") and cls.__name__ in {
+            "CurlError", "RequestsError", "Timeout", "ConnectionError", "ProxyError",
+        }:
+            return True
+        if mod.startswith("urllib3.exceptions") and cls.__name__ in {
+            "HTTPError", "MaxRetryError", "TimeoutError",
+        }:
+            return True
+    return False
+
+
 async def _pay_order_protocol(order_id: str, payload: ProtocolPayRequest) -> ProtocolPayOut:
     """纯 HTTP 协议完成 Stripe Checkout 支付，不需要浏览器。
 
@@ -2858,7 +2945,10 @@ async def _pay_order_protocol(order_id: str, payload: ProtocolPayRequest) -> Pro
         return vault.get(order_id) is secrets
 
     hp_instance: list[Any] = []
+    pp_instance: list[Any] = []
+    sp_instance: list[Any] = []
     hp_receipt: list[Any] = []
+    pre_dispatch = [True]
 
     def _run() -> PaymentOutcome:
         if not credentials_current():
@@ -2887,8 +2977,10 @@ async def _pay_order_protocol(order_id: str, payload: ProtocolPayRequest) -> Pro
                 purchase_attempt_id=getattr(secrets, "purchase_attempt_id", ""),
             )
             hp_instance.append(hp)
+            pre_dispatch[0] = False
             hp.credentials_current = credentials_current
             hp.receipt_expected_minor = _minor(view.amount, currency) if view.amount is not None else None
+            hp.allow_lower_quote = True
             try:
                 return hp.pay_from_url()
             finally:
@@ -2917,7 +3009,7 @@ async def _pay_order_protocol(order_id: str, payload: ProtocolPayRequest) -> Pro
                     secrets.session = json.dumps(updated)
                 hp.close()
         if is_custom_checkout:
-            # 输入框模式：浏览器已换好 pm_，服务端只做确认，不接触卡号
+            # Stripe cs_live_ 自定义结账或浏览器已换好 pm_ 的确认链路
             pp = PlusProtocol(
                 session=session_raw, checkout_url=checkout_url,
                 publishable_key=publishable_key, card=card, billing=billing,
@@ -2925,14 +3017,29 @@ async def _pay_order_protocol(order_id: str, payload: ProtocolPayRequest) -> Pro
                 profile=getattr(secrets, "profile", None),
                 user_agent=getattr(secrets, "user_agent", "") or "",
                 pin_proxy=True,
+                customer_session_client_secret=(
+                    getattr(view, "customer_session_client_secret", "") or ""),
+                confirm_return_url=getattr(view, "confirm_return_url", "") or "",
+                device_id=getattr(secrets, "device_id", "") or "",
+                exit_country=getattr(secrets, "exit_country", "") or "",
+                browser_context=BrowserContext.from_dict(getattr(secrets, "browser_context", None)),
+                purchase_attempt_id=getattr(secrets, "purchase_attempt_id", ""),
             )
+            pp_instance.append(pp)
+            pre_dispatch[0] = False
             if verified is not None:
                 pp.verified_quote_billing = verified
             pp.credentials_current = credentials_current
             pp.external_pm = pm_id
+            pp.receipt_expected_minor = _minor(view.amount, currency) if view.amount is not None else None
+            pp.allow_lower_quote = True
             try:
                 return pp.pay_from_url()
             finally:
+                if isinstance(getattr(pp, "last_http_trace", None), dict):
+                    view.failure_trace = pp.last_http_trace
+                if getattr(pp, "receipt_evidence", None) is not None:
+                    hp_receipt.append(pp.receipt_evidence)
                 pp.close()
         sp = StripeProtocol(
             proxy=proxy, captcha_key=captcha_key, captcha_url=captcha_url,
@@ -2944,6 +3051,8 @@ async def _pay_order_protocol(order_id: str, payload: ProtocolPayRequest) -> Pro
             currency=currency,
             exit_country=exit_country,
         )
+        sp_instance.append(sp)
+        pre_dispatch[0] = False
         # 默认全关（批量模式）；网页上勾选后逐项打开
         sp.step_fingerprint = payload.steps.fingerprint
         sp.step_dwell = payload.steps.dwell
@@ -2965,10 +3074,67 @@ async def _pay_order_protocol(order_id: str, payload: ProtocolPayRequest) -> Pro
                      "card_declined" if view.payment_status == "failed" else "pending")
             return _protocol_out(order_id, state=state, message=view.status_summary)
 
+    def _active_protocol() -> Any:
+        if hp_instance:
+            return hp_instance[0]
+        if pp_instance:
+            return pp_instance[0]
+        if sp_instance:
+            return sp_instance[0]
+        return None
+
+    def _is_pre_confirm(proto_ref: Any) -> bool:
+        if view.payment_intent_id is not None or view.observed_payment_id is not None:
+            return False
+        if proto_ref is None:
+            return pre_dispatch[0]
+        return bool(
+            getattr(proto_ref, "confirmation_started", True) is False
+            and not (isinstance(getattr(proto_ref, "intent_id", ""), str) and proto_ref.intent_id)
+            and not (isinstance(getattr(proto_ref, "confirmed", None), dict) and proto_ref.confirmed)
+        )
+
+    def _fail_pre_confirm(err_code: str, msg: str, *, stage: str) -> Any:
+        logger.warning(
+            "protocol_pay_pre_confirm_failed id=%s code=%s stage=%s msg=%s",
+            order_id, err_code, stage, msg,
+        )
+        view.failure_code = err_code
+        view.last_error = msg
+        store.update_status(order_id, OrderStatus.FAILED)
+        _set_payment_status(order_id, "failed", summary=msg)
+        store.persist(order_id)
+        _notify_direct_order(order_id, "failed", source="protocol_step", message=msg)
+        return _protocol_out(order_id, state="failed", code=err_code, message=msg)
+
+    def _sync_reduced_quote() -> None:
+        proto_ref = _active_protocol()
+        if proto_ref is None:
+            return
+        old_minor = getattr(proto_ref, "quote_reduced_from_minor", None)
+        new_minor = getattr(proto_ref, "receipt_expected_minor", None)
+        if not (isinstance(old_minor, int) and isinstance(new_minor, int) and 0 < new_minor < old_minor):
+            return
+        divisor = _factor(currency)
+        quantum = Decimal("0.01") if divisor == Decimal(100) else Decimal("1")
+        new_amount = (Decimal(new_minor) / divisor).quantize(quantum)
+        delta_amount = (Decimal(old_minor - new_minor) / divisor).quantize(quantum)
+        view.amount = str(new_amount)
+        order.amount = new_amount
+        view.tax_delta = str(delta_amount)
+        store.persist(order_id)
+        logger.info(
+            "protocol_pay_quote_reduced id=%s before_minor=%s after_minor=%s amount=%s currency=%s tax_delta=%s",
+            order_id, old_minor, new_minor, view.amount, currency, view.tax_delta,
+        )
+
     store.update_status(order_id, OrderStatus.PAYING)
     _set_payment_status(order_id, "processing", summary="支付处理中，请勿重复提交")
     try:
-        outcome = await asyncio.to_thread(_run)
+        try:
+            outcome = await asyncio.to_thread(_run)
+        finally:
+            _sync_reduced_quote()
     except ObservedBillingConflict as exc:
         store.update_status(order_id, OrderStatus.REJECTED)
         _set_payment_status(order_id, "unpaid", summary=exc.message)
@@ -2992,29 +3158,13 @@ async def _pay_order_protocol(order_id: str, payload: ProtocolPayRequest) -> Pro
             _set_payment_status(order_id, "failed", summary=msg)
             store.persist(order_id)
             return _protocol_out(order_id, state="rejected", code=str(exc.code.value), message=msg)
-        hp_ref = hp_instance[0] if hp_instance else None
-        pre_confirm = bool(
-            hp_ref is not None
-            and hp_ref.confirmation_started is False
-            and not (isinstance(getattr(hp_ref, "intent_id", ""), str) and hp_ref.intent_id)
-            and not (isinstance(getattr(hp_ref, "confirmed", None), dict) and hp_ref.confirmed)
-            and view.payment_intent_id is None
-            and view.observed_payment_id is None
-        )
-        if pre_confirm:
+        proto_ref = _active_protocol()
+        if _is_pre_confirm(proto_ref):
             err_code = str((exc.detail or {}).get("code") or exc.code.value)
             msg = redact_sensitive(exc.message)[:240]
-            logger.warning(
-                "protocol_pay_pre_confirm_failed id=%s code=%s stage=%s msg=%s",
-                order_id, err_code, getattr(hp_ref, "stage", "-"), msg,
+            return _fail_pre_confirm(
+                err_code, msg, stage=str(getattr(proto_ref, "stage", "init" if proto_ref is None else "-")),
             )
-            view.failure_code = err_code
-            view.last_error = msg
-            store.update_status(order_id, OrderStatus.FAILED)
-            _set_payment_status(order_id, "failed", summary=msg)
-            store.persist(order_id)
-            _notify_direct_order(order_id, "failed", source="protocol_step", message=msg)
-            return _protocol_out(order_id, state="failed", code=err_code, message=msg)
         logger.warning(
             "protocol_pay_unknown_domain id=%s code=%s msg=%s",
             order_id, exc.code.value, redact_sensitive(exc.message)[:160],
@@ -3022,6 +3172,22 @@ async def _pay_order_protocol(order_id: str, payload: ProtocolPayRequest) -> Pro
         await _mark_payment_unknown(order)
         return _protocol_out(order_id, state="unknown", message=PAYMENT_UNCONFIRMED)
     except Exception as exc:
+        proto_ref = _active_protocol()
+        if _is_pre_confirm(proto_ref):
+            stage = str(getattr(proto_ref, "stage", "init" if proto_ref is None else "-"))
+            if _is_transport_exception(exc):
+                msg = f"支付前阶段网络中断（{type(exc).__name__}），未提交扣款，可安全重试"
+                return _fail_pre_confirm("pre_confirm_transport_error", msg, stage=stage)
+            logger.error(
+                "protocol_pay_pre_confirm_internal id=%s stage=%s type=%s err=%s\n%s",
+                order_id,
+                stage,
+                type(exc).__name__,
+                redact_sensitive(str(exc))[:240],
+                redact_sensitive(traceback.format_exc())[-4000:],
+            )
+            msg = f"支付前阶段内部异常（{type(exc).__name__}），未提交扣款"
+            return _fail_pre_confirm("pre_confirm_internal_error", msg, stage=stage)
         logger.warning("protocol_pay_unconfirmed id=%s type=%s", order_id, type(exc).__name__)
         await _mark_payment_unknown(order)
         return _protocol_out(order_id, state="unknown", message=PAYMENT_UNCONFIRMED)
@@ -3075,6 +3241,10 @@ async def _pay_order_protocol(order_id: str, payload: ProtocolPayRequest) -> Pro
         _notify_direct_order(order_id, "requires_action", source="protocol_step", message=outcome.message or "支付需要继续验证")
         response_state, message = "challenge_required", outcome.message
     elif outcome.state == "pending":
+        proto_ref = _active_protocol()
+        if proto_ref is not None and _is_pre_confirm(proto_ref) and getattr(proto_ref, "stage", "") == "checkout":
+            msg = outcome.message or "账单税费已更新，请确认当前应付金额后再提交付款"
+            return _fail_pre_confirm("quote_changed", msg, stage="checkout")
         _set_payment_status(order_id, "processing", summary=outcome.message or "支付处理中")
         store.update_status(order_id, OrderStatus.PAYING)
         response_state, message = "pending", outcome.message
